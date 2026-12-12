@@ -31,6 +31,9 @@ features = [
     "Win32_System_ProcessStatus",
     "Win32_System_WindowsProgramming",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
 ]
 
 [profile.release]
@@ -38,4 +41,4 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "unwind"   # so a bug in one piece can be caught and recovered from, not kill the process
-strip = true
+strip = "debuginfo"   # keep function names, so a hang snapshot can be traced to code

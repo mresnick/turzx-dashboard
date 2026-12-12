@@ -497,6 +497,41 @@ fn unwatch() {
     HEARTBEAT.store(0, Ordering::Relaxed);
 }
 
+/// Save a minidump of this process (every thread's stack, loaded modules) next to the exe,
+/// so the place it got stuck can be found later. Keeps the newest 3.
+fn write_snapshot() -> std::io::Result<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::System::Diagnostics::Debug::*;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+    let dir = exe_dir();
+    let mut old: Vec<PathBuf> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("hang-") && n.ends_with(".dmp")))
+        .collect();
+    old.sort();
+    while old.len() >= 3 {
+        let _ = std::fs::remove_file(old.remove(0));
+    }
+    let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    let path = dir.join(format!("hang-{:04}{:02}{:02}-{:02}{:02}{:02}.dmp", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond));
+    let wide: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
+    unsafe {
+        let h = CreateFileW(wide.as_ptr(), windows_sys::Win32::Foundation::GENERIC_WRITE, 0, std::ptr::null(), CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut());
+        if h == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let kind = MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithIndirectlyReferencedMemory;
+        let ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), h, kind, std::ptr::null(), std::ptr::null(), std::ptr::null());
+        let err = std::io::Error::last_os_error();
+        windows_sys::Win32::Foundation::CloseHandle(h);
+        if ok == 0 {
+            return Err(err);
+        }
+    }
+    Ok(path)
+}
+
 fn start_watchdog() {
     START.get_or_init(Instant::now);
     std::thread::spawn(|| loop {
@@ -506,6 +541,10 @@ fn start_watchdog() {
         if hb != 0 && now.saturating_sub(hb) > WATCHDOG_SECS {
             let what = STAGES.get(STAGE.load(Ordering::Relaxed) as usize).copied().unwrap_or("?");
             log(format!("stuck for over {WATCHDOG_SECS} s while {what}: restarting the program"));
+            match write_snapshot() {
+                Ok(path) => log(format!("snapshot of the stuck program saved to {}", path.display())),
+                Err(e) => log(format!("could not save a snapshot: {e}")),
+            }
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).arg("--relaunched").spawn();
             }

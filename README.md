@@ -60,6 +60,7 @@ The log is at `bin\turzx-dashboard.log`.
 
 Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock).
 Print sensor readings: `--sensors`.
+If the main loop ever stalls for 60 s, a watchdog logs where, saves a snapshot to `bin\hang-*.dmp` and restarts; `tools/readdump.py` lists what it was doing.
 
 ## Credits
 
