@@ -659,6 +659,7 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
                 }
             }
             draw_graphs(lcd, fonts, labels, widgets, &last, phase)?;
+            save_screenshot_if_requested(fonts, labels, widgets, &last);
             Ok(())
         }));
         match tick {
@@ -677,6 +678,21 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
                 }
             }
         }
+    }
+}
+
+/// If `screenshot.request` exists next to the exe, save the current dashboard (exactly what is
+/// on the screen, upright) as `screenshot.png` and remove the request.
+fn save_screenshot_if_requested(fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value]) {
+    let req = exe_dir().join("screenshot.request");
+    if std::fs::remove_file(&req).is_err() {
+        return;
+    }
+    let cv = render_rect(fonts, labels, widgets, values, gfx::Rect::new(0, 0, layout::W, layout::H));
+    let out = exe_dir().join("screenshot.png");
+    match gfx::write_png(&out, &cv) {
+        Ok(()) => log(format!("screenshot saved to {}", out.display())),
+        Err(e) => log(format!("screenshot failed: {e}")),
     }
 }
 
