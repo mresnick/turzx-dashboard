@@ -132,11 +132,9 @@ impl Canvas {
 
     fn stroke(&mut self, pts: &[(f32, f32)], thickness: f32, c: Rgb, area: Rect, glow: Option<f32>) {
         let Some(r) = self.clip(area) else { return };
-        if pts.len() < 2 {
-            if let Some(&(x, y)) = pts.first() {
-                self.dot(x, y, thickness / 2.0, c);
-            }
-            return;
+        if let [p] = pts {
+            // a lone point: a zero-length segment, so it is clipped to `area` like any line
+            return self.stroke(&[*p, *p], thickness, c, area, glow);
         }
         let half = thickness / 2.0;
         // Distance from each pixel to the nearest segment, filling only each segment's
