@@ -562,6 +562,7 @@ pub struct Now {
     pub clock: String,
     pub date: String,
     pub second: u16,
+    pub millis: u16,
 }
 
 /// Set once at startup from the config.
@@ -584,5 +585,6 @@ pub fn now() -> Now {
         },
         date: format!("{}, {} {}", DAYS[t.wDayOfWeek as usize % 7], MONTHS[(t.wMonth as usize + 11) % 12], t.wDay),
         second: t.wSecond,
+        millis: t.wMilliseconds,
     }
 }

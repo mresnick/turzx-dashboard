@@ -130,25 +130,37 @@ impl Canvas {
             return;
         }
         let half = thickness / 2.0;
-        for y in r.y..r.y + r.h {
-            let py = y as f32 + 0.5;
-            for x in r.x..r.x + r.w {
-                let px = x as f32 + 0.5;
-                let mut best = f32::MAX;
-                for s in pts.windows(2) {
-                    let ((ax, ay), (bx, by)) = (s[0], s[1]);
-                    // skip segments horizontally far away (cheap culling)
-                    if px < ax.min(bx) - half - 1.0 || px > ax.max(bx) + half + 1.0 {
-                        continue;
-                    }
-                    let (dx, dy) = (bx - ax, by - ay);
-                    let len2 = dx * dx + dy * dy;
+        // Distance from each pixel to the nearest segment, filling only each segment's
+        // neighbourhood (much cheaper than testing every segment for every pixel).
+        let (rw, rh) = (r.w as usize, r.h as usize);
+        let mut best = vec![f32::MAX; rw * rh];
+        let reach = half + 1.0;
+        for s in pts.windows(2) {
+            let ((ax, ay), (bx, by)) = (s[0], s[1]);
+            let x0 = ((ax.min(bx) - reach).floor() as i32).max(r.x);
+            let x1 = ((ax.max(bx) + reach).ceil() as i32).min(r.x + r.w - 1);
+            let y0 = ((ay.min(by) - reach).floor() as i32).max(r.y);
+            let y1 = ((ay.max(by) + reach).ceil() as i32).min(r.y + r.h - 1);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = dx * dx + dy * dy;
+            for y in y0..=y1 {
+                let py = y as f32 + 0.5;
+                for x in x0..=x1 {
+                    let px = x as f32 + 0.5;
                     let t = if len2 > 0.0 { (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
                     let d = (px - (ax + t * dx)).hypot(py - (ay + t * dy));
-                    best = best.min(d);
+                    let b = &mut best[(y - r.y) as usize * rw + (x - r.x) as usize];
+                    if d < *b {
+                        *b = d;
+                    }
                 }
-                if best < half + 1.0 {
-                    self.blend(x, y, c, (half + 0.5 - best).clamp(0.0, 1.0));
+            }
+        }
+        for y in 0..rh {
+            for x in 0..rw {
+                let d = best[y * rw + x];
+                if d < reach {
+                    self.blend(r.x + x as i32, r.y + y as i32, c, (half + 0.5 - d).clamp(0.0, 1.0));
                 }
             }
         }
@@ -163,7 +175,13 @@ pub enum Font {
     Light,
     Regular,
     Medium,
+    /// Horizontally squeezed Light / Medium, for the condensed LCARS look.
+    NarrowLight,
+    Narrow,
 }
+
+/// How much the Narrow fonts are squeezed horizontally.
+const NARROW: f32 = 0.7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HAlign {
@@ -202,7 +220,11 @@ impl Fonts {
     }
 
     fn font(&self, f: Font) -> &ab_glyph::FontRef<'static> {
-        &self.fonts[f as usize]
+        match f {
+            Font::NarrowLight => &self.fonts[0],
+            Font::Narrow => &self.fonts[2],
+            _ => &self.fonts[f as usize],
+        }
     }
 
     /// `size` is the em size in pixels (like Pillow / CSS); ab_glyph scales by line height.
@@ -210,7 +232,11 @@ impl Fonts {
         use ab_glyph::Font as _;
         let font = self.font(f);
         let upem = font.units_per_em().unwrap_or(2048.0);
-        ab_glyph::PxScale::from(size as f32 * font.height_unscaled() / upem)
+        let s = ab_glyph::PxScale::from(size as f32 * font.height_unscaled() / upem);
+        match f {
+            Font::NarrowLight | Font::Narrow => ab_glyph::PxScale { x: s.x * NARROW, y: s.y },
+            _ => s,
+        }
     }
 
     fn glyph(&mut self, f: Font, size: u32, ch: char) -> &Glyph {

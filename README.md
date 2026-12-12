@@ -5,15 +5,19 @@ CPU, GPU, memory, storage, network and clock, on one 1920×480 screen.
 
 ![preview](docs/preview.png)
 
+Or with `theme = lcars`:
+
+![LCARS preview](docs/preview-lcars.png)
+
 > **Only for the 8.8" 1920×480 model** (Turing / TURZX "revision C"; it reports itself as `chs_88inch`).
 > The layout is drawn for exactly that resolution, so other sizes and models (3.5", 5", 2.1", WeAct, …) won't work.
 > For those, use [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python).
 
-One 1 MB Windows exe, about 8 MB of RAM and under 1% of one CPU core.
+One small Windows exe, about 8 MB of RAM and around 3% of one CPU core with smooth graphs (under 1% with `graph_fps = 1`).
 
 ## What it does
 
-- Updates once a second, redrawing only what changed.
+- Reads sensors once a second and redraws only what changed; the graphs scroll smoothly in between.
 - Turns the screen off when the PC sleeps and reconnects when it wakes. If the screen's USB link gets stuck, it restarts that device itself.
 - Shows a dim clock while the monitors are asleep.
 - Reads sensors straight from Windows: no LibreHardwareMonitor, no NVIDIA library.
@@ -38,12 +42,14 @@ Each setting is commented in the file:
 
 | Setting | Default | |
 |---|---|---|
+| `theme` | default | `default` (cards) or `lcars` (Star Trek-style frame) |
+| `graph_fps` | 10 | Graph frames per second; 1 = jump once a second (lightest) |
 | `brightness`, `idle_brightness` | 35, 15 | Backlight %, for the dashboard and for the clock shown while monitors sleep (0 = off) |
 | `flip` | false | Screen mounted upside down |
 | `net`, `ping`, `disk` | auto, 8.8.8.8, C:\ | Network adapter (auto = the one in use), host to ping, drive to show |
 | `cpu_name`, `gpu_name` | auto | Card titles (auto = detected) |
 | `clock_24h`, `temperature`, `net_bits` | false, C, false | 24-hour clock, °C or °F, Mb/s instead of MB/s |
-| `cpu_color` … `network_color` | | Accent colours, as hex |
+| `cpu_color` … `network_color` | | Accent colours, as hex (default theme) |
 | `port` | auto | Serial port, if detection picks the wrong one |
 
 The log is at `bin\turzx-dashboard.log`.
@@ -55,6 +61,7 @@ The log is at `bin\turzx-dashboard.log`.
 | `src/main.rs` | Main loop, config, sleep/wake and display on/off, recovery |
 | `src/sensors.rs` | Windows performance counters, PawnIO, D3DKMT, memory, disk, network, ping |
 | `src/layout.rs` | Colours, card layout, the widgets: change this to rearrange the screen |
+| `src/lcars.rs` | The LCARS theme's frame and layout |
 | `src/gfx.rs` | Drawing, fonts, PNG output |
 | `src/lcd.rs` | Serial port, the screen's protocol, finding the port, USB restart |
 

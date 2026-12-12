@@ -21,17 +21,21 @@ const TOP: i32 = 20;
 const BOTTOM: i32 = 460;
 const CARDS: [(i32, i32); 4] = [(20, 640), (656, 1276), (1292, 1612), (1628, 1900)];
 
-/// Graph points: one every GRAPH_SECS seconds, covering the last 60 s.
-pub const GRAPH_SECS: u64 = 2;
-pub const HISTORY: usize = 60 / GRAPH_SECS as usize;
+/// Graph points: one per second, covering the last 60 s. The graph is drawn one second behind
+/// real time so it can scroll smoothly between samples: it only ever interpolates between two
+/// real readings. Two extra points fill the edges while scrolling.
+pub const HISTORY: usize = 60;
+pub const GRAPH_POINTS: usize = HISTORY + 2;
 
 /// The configurable parts of the design: header names and accent colours.
 pub struct Labels {
     pub cpu: String,
     pub gpu: String,
     pub disk: String,
-    /// CPU, GPU, memory, network
+    /// CPU, GPU, memory, network (default theme)
     pub accent: [Rgb; 4],
+    /// Use the LCARS-style theme instead of the default cards.
+    pub lcars: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,11 +82,28 @@ pub enum Value {
     Bar(f32),
 }
 
-const fn text(id: Id, rect: Rect, font: Font, size: u32, color: Rgb, align: HAlign) -> Widget {
+pub(crate) const fn text(id: Id, rect: Rect, font: Font, size: u32, color: Rgb, align: HAlign) -> Widget {
     Widget { id, rect, kind: Kind::Text { font, size, color, align } }
 }
 
 pub fn widgets(labels: &Labels) -> Vec<Widget> {
+    if labels.lcars {
+        crate::lcars::widgets(labels)
+    } else {
+        default_widgets(labels)
+    }
+}
+
+/// Draw the static background, clipped to the canvas.
+pub fn draw_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
+    if labels.lcars {
+        crate::lcars::draw_background(cv, f, labels)
+    } else {
+        default_background(cv, f, labels)
+    }
+}
+
+fn default_widgets(labels: &Labels) -> Vec<Widget> {
     let [cpu_c, gpu_c, mem_c, _] = labels.accent;
     use Font::*;
     use HAlign::*;
@@ -117,8 +138,7 @@ pub fn widgets(labels: &Labels) -> Vec<Widget> {
     v
 }
 
-/// Draw the static background, clipped to the canvas.
-pub fn draw_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
+fn default_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
     use Font::*;
     use HAlign::*;
     let [cpu_c, gpu_c, mem_c, net_c] = labels.accent;
@@ -181,30 +201,49 @@ pub fn draw_widget(cv: &mut Canvas, f: &mut Fonts, w: &Widget, v: &Value) {
                 cv.rect(Rect::new(w.rect.x, w.rect.y, fill, w.rect.h), *color);
             }
         }
-        (Kind::Graph { color }, Value::Graph(vals)) => {
-            let r = w.rect;
-            let n = vals.len().max(2);
-            let (top, bot) = (r.y as f32 + 2.5, (r.y + r.h) as f32 - 2.5);
-            // draw each run of consecutive real samples
-            let mut run: Vec<(f32, f32)> = Vec::with_capacity(n);
-            for (i, &v) in vals.iter().enumerate() {
-                if v.is_nan() {
-                    if !run.is_empty() {
-                        cv.polyline(&run, 3.0, *color, r);
-                        run.clear();
-                    }
-                    continue;
-                }
-                let x = r.x as f32 + 1.5 + i as f32 * (r.w as f32 - 3.0) / (n - 1) as f32;
-                let y = bot - (v.clamp(0.0, 100.0) / 100.0) * (bot - top);
-                run.push((x, y));
-            }
-            if !run.is_empty() {
-                cv.polyline(&run, 3.0, *color, r);
-            }
-        }
+        (Kind::Graph { color }, Value::Graph(vals)) => draw_graph(cv, w.rect, *color, vals, 0.0),
         _ => {}
     }
+}
+
+/// Draw a scrolling line graph. `phase` (0..1) is how far we are into the current second:
+/// at 0 the newest point is one step past the right edge, at 1 it has reached it.
+pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, vals: &[f32], phase: f32) {
+    let n = vals.len();
+    if n < 2 {
+        return;
+    }
+    let (top, bot) = (r.y as f32 + 2.5, (r.y + r.h) as f32 - 2.5);
+    let dx = (r.w as f32 - 3.0) / HISTORY as f32;
+    let right = (r.x + r.w) as f32 - 1.5;
+    let shift = (1.0 - phase.clamp(0.0, 1.0)) * dx;
+    // draw each run of consecutive real samples
+    let mut run: Vec<(f32, f32)> = Vec::with_capacity(n);
+    for (i, &v) in vals.iter().enumerate() {
+        if v.is_nan() {
+            if !run.is_empty() {
+                cv.polyline(&run, 3.0, color, r);
+                run.clear();
+            }
+            continue;
+        }
+        let x = right - (n - 1 - i) as f32 * dx + shift;
+        let y = bot - (v.clamp(0.0, 100.0) / 100.0) * (bot - top);
+        run.push((x, y));
+    }
+    if !run.is_empty() {
+        cv.polyline(&run, 3.0, color, r);
+    }
+}
+
+/// Render a graph's box (background + line) at a scroll phase.
+pub fn render_graph(f: &mut Fonts, labels: &Labels, w: &Widget, vals: &[f32], phase: f32) -> Canvas {
+    let mut cv = Canvas::new(w.rect);
+    draw_background(&mut cv, f, labels);
+    if let Kind::Graph { color } = w.kind {
+        draw_graph(&mut cv, w.rect, color, vals, phase);
+    }
+    cv
 }
 
 /// Render a widget's box from scratch (background + value).
@@ -215,11 +254,16 @@ pub fn draw_widget(cv: &mut Canvas, f: &mut Fonts, w: &Widget, v: &Value) {
 pub const CLOCK_AREA: Rect = Rect { x: 240, y: 60, w: 1440, h: 380 };
 
 /// Draw the part of the idle-clock screen inside `rect`: big time, date underneath, on black.
-pub fn render_clock(f: &mut Fonts, rect: Rect, clock: &str, date: &str) -> Canvas {
+pub fn render_clock(f: &mut Fonts, labels: &Labels, rect: Rect, clock: &str, date: &str) -> Canvas {
     let mut cv = Canvas::new(rect);
     cv.fill((0, 0, 0));
-    f.value(&mut cv, Font::Light, 300, clock, Rect::new(0, 95, W, 230), VALUE, HAlign::Center);
-    f.label(&mut cv, Font::Regular, 40, date, W as f32 / 2.0, 355.0, SUB, 3.0, HAlign::Center);
+    let (big, small, time_c, date_c) = if labels.lcars {
+        (Font::NarrowLight, Font::Narrow, crate::lcars::ORANGE, crate::lcars::SUN)
+    } else {
+        (Font::Light, Font::Regular, VALUE, SUB)
+    };
+    f.value(&mut cv, big, 300, clock, Rect::new(0, 95, W, 230), time_c, HAlign::Center);
+    f.label(&mut cv, small, 40, date, W as f32 / 2.0, 355.0, date_c, 3.0, HAlign::Center);
     cv
 }
 

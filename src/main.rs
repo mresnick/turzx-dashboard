@@ -12,6 +12,7 @@
 
 mod gfx;
 mod layout;
+mod lcars;
 mod lcd;
 mod sensors;
 
@@ -24,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gfx::{Canvas, Fonts};
-use layout::{Id, Labels, Value, Widget, GRAPH_SECS, HISTORY};
+use layout::{Id, Kind, Labels, Value, Widget, GRAPH_POINTS};
 
 // ---------------------------------------------------------------------------------------------
 // Paths, logging
@@ -68,7 +69,9 @@ struct Config {
     disk: String,
     cpu_name: String,
     gpu_name: String,
+    lcars: bool,
     clock_24h: bool,
+    graph_fps: u32,
     fahrenheit: bool,
     bits: bool,
     accent: [gfx::Rgb; 4],
@@ -107,9 +110,16 @@ ping = 8.8.8.8
 # Drive for the storage panel
 disk = C:\
 
+# Look: default (cards) or lcars (Star Trek-style frame)
+theme = default
+
 # Names shown in the card headers: auto (detected), or any text
 cpu_name = auto
 gpu_name = auto
+
+# Graph frames per second: they scroll smoothly between the once-a-second readings.
+# 1 = jump once a second (lightest); 10 costs about 1-2% of one CPU core more.
+graph_fps = 10
 
 # 24-hour clock?
 clock_24h = false
@@ -150,7 +160,9 @@ impl Config {
             disk: get("disk", r"C:\"),
             cpu_name: get("cpu_name", "auto"),
             gpu_name: get("gpu_name", "auto"),
+            lcars: get("theme", "default").trim().eq_ignore_ascii_case("lcars"),
             clock_24h: yes(&get("clock_24h", "false")),
+            graph_fps: get("graph_fps", "10").parse::<u32>().unwrap_or(10).clamp(1, 30),
             fahrenheit: get("temperature", "C").trim().eq_ignore_ascii_case("F"),
             bits: yes(&get("net_bits", "false")),
             accent: {
@@ -217,8 +229,8 @@ impl Sensors {
             disk_root: cfg.disk.clone(),
             fahrenheit: cfg.fahrenheit,
             bits: cfg.bits,
-            cpu_hist: VecDeque::from(vec![f32::NAN; HISTORY]),
-            gpu_hist: VecDeque::from(vec![f32::NAN; HISTORY]),
+            cpu_hist: VecDeque::from(vec![f32::NAN; GRAPH_POINTS]),
+            gpu_hist: VecDeque::from(vec![f32::NAN; GRAPH_POINTS]),
             tick: 0,
             cpu_temp: None,
             cpu_ghz: None,
@@ -243,12 +255,7 @@ impl Sensors {
         if t % 2 == 0 || self.cpu_temp.is_none() {
             self.cpu_temp = self.temp.as_ref().and_then(|s| s.read());
         }
-        // GPU readings and both graphs move every GRAPH_SECS: redrawing a graph and sending it
-        // over USB is the most expensive thing this program does.
-        let graph_tick = t % GRAPH_SECS == 0;
-        if graph_tick || self.gpu_last.is_none() {
-            self.gpu_last = self.gpu.as_ref().map(|g| g.sample());
-        }
+        self.gpu_last = self.gpu.as_ref().map(|g| g.sample());
         let gpu = self.gpu_last.as_ref();
         if t % 2 == 0 || self.mem.is_none() {
             self.mem = sensors::memory();
@@ -259,10 +266,8 @@ impl Sensors {
         let net = self.net.sample();
         let now = sensors::now();
 
-        if graph_tick {
-            push(&mut self.cpu_hist, cpu_util);
-            push(&mut self.gpu_hist, gpu.and_then(|g| g.util));
-        }
+        push(&mut self.cpu_hist, cpu_util);
+        push(&mut self.gpu_hist, gpu.and_then(|g| g.util));
 
         let pct = |v: Option<f32>| v.map(|v| format!("{v:.0}%")).unwrap_or_else(dash);
         let f = self.fahrenheit;
@@ -436,12 +441,15 @@ enum Wake {
     Display(bool),
 }
 
-/// Wait until the next wall-clock second, or until Windows is about to suspend or the monitors
-/// turn off/on.
-fn wait_tick() -> Wake {
+/// Wait until the next frame (`frame_ms` steps, aligned to the wall-clock second), or until
+/// Windows is about to suspend or the monitors turn off/on.
+fn wait_tick(frame_ms: u64) -> Wake {
     let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-    let ms = 1000u64.saturating_sub(t.wMilliseconds as u64).max(50) + 5;
+    let now = t.wMilliseconds as u64;
+    let next = ((now / frame_ms + 1) * frame_ms).min(1000);
+    // land just after a second boundary, so that frame takes the new second's readings
+    let ms = (next - now).max(5) + if next == 1000 { 5 } else { 0 };
     let st = POWER.lock().unwrap_or_else(|e| e.into_inner());
     let (mut st, _) = POWER_CV.wait_timeout_while(st, Duration::from_millis(ms), |s| !s.suspending && !s.display_changed).unwrap_or_else(|e| e.into_inner());
     if st.suspending {
@@ -571,7 +579,7 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
         stage(2);
         lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
     } else {
-        clock_shown = Some(show_clock(lcd, fonts, cfg)?);
+        clock_shown = Some(show_clock(lcd, fonts, labels, cfg)?);
     }
     log(format!("drawing on {} ({})", lcd.port, lcd.id));
     if clock_shown.is_some() {
@@ -579,10 +587,13 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
     }
     let mut errors_in_a_row = 0;
     let mut prev = Instant::now();
+    // Readings are taken once a second; in between, only the graphs are redrawn (scrolling).
+    let frame_ms = 1000 / cfg.graph_fps.max(1) as u64;
+    let mut last_second = sensors::now().second;
     loop {
         stage(0);
         heartbeat();
-        let wake = wait_tick();
+        let wake = wait_tick(if clock_shown.is_some() { 1000 } else { frame_ms });
         heartbeat();
         match wake {
             Wake::Suspend => {
@@ -593,7 +604,7 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
             }
             Wake::Display(false) if clock_shown.is_none() => {
                 log("displays off: showing clock");
-                clock_shown = Some(show_clock(lcd, fonts, cfg)?);
+                clock_shown = Some(show_clock(lcd, fonts, labels, cfg)?);
             }
             Wake::Display(true) if clock_shown.is_some() => {
                 log("displays on: showing dashboard");
@@ -612,7 +623,19 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
             return Err(std::io::Error::other(RESUMED));
         }
         prev = Instant::now();
+        let now = sensors::now();
+        let new_second = now.second != last_second;
+        last_second = now.second;
+        let phase = now.millis as f32 / 1000.0;
         let tick = catch_unwind(AssertUnwindSafe(|| -> std::io::Result<()> {
+            if !new_second {
+                // between readings: just scroll the graphs
+                if clock_shown.is_none() {
+                    stage(2);
+                    draw_graphs(lcd, fonts, labels, widgets, &last, phase)?;
+                }
+                return Ok(());
+            }
             // Keep sampling in clock mode too, so the graphs have no gap when the dashboard returns.
             stage(1);
             let values = sens.sample(widgets);
@@ -621,18 +644,21 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
                 let now = sensors::now();
                 let text = format!("{}|{}", now.clock, now.date);
                 if *shown != text {
-                    lcd.update(&layout::render_clock(fonts, layout::CLOCK_AREA, &now.clock, &now.date))?;
+                    lcd.update(&layout::render_clock(fonts, labels, layout::CLOCK_AREA, &now.clock, &now.date))?;
                     *shown = text;
                 }
                 return Ok(());
             }
             for (i, w) in widgets.iter().enumerate() {
-                if values[i] != last[i] {
+                if matches!(w.kind, Kind::Graph { .. }) {
+                    last[i] = values[i].clone();
+                } else if values[i] != last[i] {
                     let cv = layout::render_box(fonts, labels, w, &values[i]);
                     lcd.update(&cv)?;
                     last[i] = values[i].clone();
                 }
             }
+            draw_graphs(lcd, fonts, labels, widgets, &last, phase)?;
             Ok(())
         }));
         match tick {
@@ -654,11 +680,21 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
     }
 }
 
+/// Redraw both graphs at a scroll phase (0..1 through the current second).
+fn draw_graphs(lcd: &mut lcd::Lcd, fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value], phase: f32) -> std::io::Result<()> {
+    for (w, v) in widgets.iter().zip(values) {
+        if let (Kind::Graph { .. }, Value::Graph(vals)) = (&w.kind, v) {
+            lcd.update(&layout::render_graph(fonts, labels, w, vals, phase))?;
+        }
+    }
+    Ok(())
+}
+
 /// Switch the whole screen to the dim clock; returns the text now shown.
-fn show_clock(lcd: &mut lcd::Lcd, fonts: &mut Fonts, cfg: &Config) -> std::io::Result<String> {
+fn show_clock(lcd: &mut lcd::Lcd, fonts: &mut Fonts, labels: &Labels, cfg: &Config) -> std::io::Result<String> {
     let now = sensors::now();
     stage(3);
-    lcd.full_frame(|r| layout::render_clock(fonts, r, &now.clock, &now.date))?;
+    lcd.full_frame(|r| layout::render_clock(fonts, labels, r, &now.clock, &now.date))?;
     stage(4);
     lcd.set_brightness(cfg.idle_brightness)?;
     Ok(format!("{}|{}", now.clock, now.date))
@@ -673,6 +709,7 @@ fn main() {
         gpu: if auto(&cfg.gpu_name) { sensors::Gpu::new().ok().and_then(|g| g.name()).unwrap_or_else(|| "GPU".into()) } else { cfg.gpu_name.clone() },
         disk: cfg.disk.trim_end_matches('\\').to_string(),
         accent: cfg.accent,
+        lcars: cfg.lcars,
     };
     sensors::CLOCK_24H.store(cfg.clock_24h, Ordering::Relaxed);
     let widgets = layout::widgets(&labels);
@@ -681,7 +718,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--sim-clock") {
         let path = PathBuf::from(args.get(i + 1).map(String::as_str).unwrap_or("clock.png"));
         let now = sensors::now();
-        let cv = layout::render_clock(&mut fonts, gfx::Rect::new(0, 0, layout::W, layout::H), &now.clock, &now.date);
+        let cv = layout::render_clock(&mut fonts, &labels, gfx::Rect::new(0, 0, layout::W, layout::H), &now.clock, &now.date);
         gfx::write_png(&path, &cv).expect("write png");
         return;
     }
@@ -696,7 +733,7 @@ fn main() {
         for (w, v) in widgets.iter().zip(values.iter_mut()) {
             if matches!(w.id, Id::CpuGraph | Id::GpuGraph) {
                 let k = if w.id == Id::CpuGraph { 0.21 } else { 0.13 };
-                *v = Value::Graph((0..HISTORY).map(|i| 35.0 + 25.0 * ((i as f32) * k).sin() + 10.0 * ((i as f32) * k * 3.7).cos()).collect());
+                *v = Value::Graph((0..GRAPH_POINTS).map(|i| 35.0 + 25.0 * ((i as f32) * k).sin() + 10.0 * ((i as f32) * k * 3.7).cos()).collect());
             }
         }
         let cv = render_rect(&mut fonts, &labels, &widgets, &values, gfx::Rect::new(0, 0, layout::W, layout::H));
