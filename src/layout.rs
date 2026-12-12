@@ -34,8 +34,17 @@ pub struct Labels {
     pub disk: String,
     /// CPU, GPU, memory, network (default theme)
     pub accent: [Rgb; 4],
-    /// Use the LCARS-style theme instead of the default cards.
-    pub lcars: bool,
+    pub theme: Theme,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Theme {
+    /// Rounded cards (layout.rs)
+    Default,
+    /// Classic LCARS frame (lcars.rs)
+    Lcars,
+    /// Slim 25th-century LCARS with glass panels (picard.rs)
+    Picard,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,8 +72,10 @@ pub enum Id {
 
 pub enum Kind {
     Text { font: Font, size: u32, color: Rgb, align: HAlign },
-    Graph { color: Rgb },
-    Bar { color: Rgb },
+    /// `glow`: a soft halo under the line.
+    Graph { color: Rgb, glow: bool },
+    /// `segment`: if > 0, the fill is cut into blocks this many pixels wide.
+    Bar { color: Rgb, segment: i32 },
 }
 
 pub struct Widget {
@@ -87,19 +98,19 @@ pub(crate) const fn text(id: Id, rect: Rect, font: Font, size: u32, color: Rgb, 
 }
 
 pub fn widgets(labels: &Labels) -> Vec<Widget> {
-    if labels.lcars {
-        crate::lcars::widgets(labels)
-    } else {
-        default_widgets(labels)
+    match labels.theme {
+        Theme::Default => default_widgets(labels),
+        Theme::Lcars => crate::lcars::widgets(labels),
+        Theme::Picard => crate::picard::widgets(labels),
     }
 }
 
 /// Draw the static background, clipped to the canvas.
 pub fn draw_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
-    if labels.lcars {
-        crate::lcars::draw_background(cv, f, labels)
-    } else {
-        default_background(cv, f, labels)
+    match labels.theme {
+        Theme::Default => default_background(cv, f, labels),
+        Theme::Lcars => crate::lcars::draw_background(cv, f, labels),
+        Theme::Picard => crate::picard::draw_background(cv, f, labels),
     }
 }
 
@@ -119,15 +130,15 @@ fn default_widgets(labels: &Labels) -> Vec<Widget> {
         v.push(text(ids[0], Rect::new(lx - 4, 86, 300, 130), Light, 128, VALUE, Left));
         v.push(text(ids[1], Rect::new(mx, 128, rx - mx, 56), Regular, 50, VALUE, Left));
         v.push(text(ids[2], Rect::new(mx, 226, rx - mx, 46), Regular, 40, VALUE, Left));
-        v.push(Widget { id: ids[3], rect: Rect::new(lx, 304, rx - lx + 1, 122), kind: Kind::Graph { color } });
+        v.push(Widget { id: ids[3], rect: Rect::new(lx, 304, rx - lx + 1, 122), kind: Kind::Graph { color, glow: false } });
     }
     let (lx, rx) = (CARDS[2].0 + 32, CARDS[2].1 - 32);
     v.push(text(Id::MemPct, Rect::new(lx - 3, 86, rx - lx, 112), Light, 104, VALUE, Left));
     v.push(text(Id::MemUsed, Rect::new(lx, 206, rx - lx, 30), Regular, 24, SUB, Left));
-    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 250, rx - lx + 1, 9), kind: Kind::Bar { color: mem_c } });
+    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 250, rx - lx + 1, 9), kind: Kind::Bar { color: mem_c, segment: 0 } });
     v.push(text(Id::DiskPct, Rect::new(lx, 334, 130, 50), Light, 44, VALUE, Left));
     v.push(text(Id::DiskFree, Rect::new(rx - 140, 360, 140, 26), Regular, 22, SUB, Right));
-    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 404, rx - lx + 1, 9), kind: Kind::Bar { color: LABEL } });
+    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 404, rx - lx + 1, 9), kind: Kind::Bar { color: LABEL, segment: 0 } });
     let (lx, rx) = (CARDS[3].0 + 28, CARDS[3].1 - 28);
     let cw = rx - lx;
     v.push(text(Id::Clock, Rect::new(lx, 52, cw, 92), Light, 88, VALUE, Center));
@@ -195,20 +206,29 @@ pub fn draw_widget(cv: &mut Canvas, f: &mut Fonts, w: &Widget, v: &Value) {
                 f.value(cv, *font, *size, s, w.rect, *color, *align);
             }
         }
-        (Kind::Bar { color }, Value::Bar(pct)) => {
+        (Kind::Bar { color, segment }, Value::Bar(pct)) => {
             let fill = ((pct.clamp(0.0, 100.0) / 100.0) * w.rect.w as f32).round() as i32;
-            if fill > 0 {
+            if *segment > 0 {
+                // LED-style blocks with 3 px gaps; a block lights once the fill reaches its middle
+                let mut x = 0;
+                while x + *segment <= w.rect.w {
+                    if fill >= x + *segment / 2 {
+                        cv.rect(Rect::new(w.rect.x + x, w.rect.y, *segment, w.rect.h), *color);
+                    }
+                    x += *segment + 3;
+                }
+            } else if fill > 0 {
                 cv.rect(Rect::new(w.rect.x, w.rect.y, fill, w.rect.h), *color);
             }
         }
-        (Kind::Graph { color }, Value::Graph(vals)) => draw_graph(cv, w.rect, *color, vals, 0.0),
+        (Kind::Graph { color, glow }, Value::Graph(vals)) => draw_graph(cv, w.rect, *color, *glow, vals, 0.0),
         _ => {}
     }
 }
 
 /// Draw a scrolling line graph. `phase` (0..1) is how far we are into the current second:
 /// at 0 the newest point is one step past the right edge, at 1 it has reached it.
-pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, vals: &[f32], phase: f32) {
+pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, glow: bool, vals: &[f32], phase: f32) {
     let n = vals.len();
     if n < 2 {
         return;
@@ -222,7 +242,7 @@ pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, vals: &[f32], phase: f32
     for (i, &v) in vals.iter().enumerate() {
         if v.is_nan() {
             if !run.is_empty() {
-                cv.polyline(&run, 3.0, color, r);
+                line(cv, &run, color, glow, r);
                 run.clear();
             }
             continue;
@@ -232,7 +252,16 @@ pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, vals: &[f32], phase: f32
         run.push((x, y));
     }
     if !run.is_empty() {
-        cv.polyline(&run, 3.0, color, r);
+        line(cv, &run, color, glow, r);
+    }
+}
+
+fn line(cv: &mut Canvas, pts: &[(f32, f32)], color: Rgb, glow: bool, r: Rect) {
+    if glow {
+        cv.glow(pts, 9.0, color, r, 0.35);
+        cv.polyline(pts, 2.5, color, r);
+    } else {
+        cv.polyline(pts, 3.0, color, r);
     }
 }
 
@@ -240,8 +269,8 @@ pub fn draw_graph(cv: &mut Canvas, r: Rect, color: Rgb, vals: &[f32], phase: f32
 pub fn render_graph(f: &mut Fonts, labels: &Labels, w: &Widget, vals: &[f32], phase: f32) -> Canvas {
     let mut cv = Canvas::new(w.rect);
     draw_background(&mut cv, f, labels);
-    if let Kind::Graph { color } = w.kind {
-        draw_graph(&mut cv, w.rect, color, vals, phase);
+    if let Kind::Graph { color, glow } = w.kind {
+        draw_graph(&mut cv, w.rect, color, glow, vals, phase);
     }
     cv
 }
@@ -257,10 +286,10 @@ pub const CLOCK_AREA: Rect = Rect { x: 240, y: 60, w: 1440, h: 380 };
 pub fn render_clock(f: &mut Fonts, labels: &Labels, rect: Rect, clock: &str, date: &str) -> Canvas {
     let mut cv = Canvas::new(rect);
     cv.fill((0, 0, 0));
-    let (big, small, time_c, date_c) = if labels.lcars {
-        (Font::NarrowLight, Font::Narrow, crate::lcars::ORANGE, crate::lcars::SUN)
-    } else {
-        (Font::Light, Font::Regular, VALUE, SUB)
+    let (big, small, time_c, date_c) = match labels.theme {
+        Theme::Default => (Font::Light, Font::Regular, VALUE, SUB),
+        Theme::Lcars => (Font::NarrowLight, Font::Narrow, crate::lcars::ORANGE, crate::lcars::SUN),
+        Theme::Picard => (Font::NarrowLight, Font::Narrow, crate::picard::ICE, crate::picard::SKY),
     };
     f.value(&mut cv, big, 300, clock, Rect::new(0, 95, W, 230), time_c, HAlign::Center);
     f.label(&mut cv, small, 40, date, W as f32 / 2.0, 355.0, date_c, 3.0, HAlign::Center);

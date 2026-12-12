@@ -122,6 +122,15 @@ impl Canvas {
 
     /// Anti-aliased polyline of the given thickness, clipped to `area`.
     pub fn polyline(&mut self, pts: &[(f32, f32)], thickness: f32, c: Rgb, area: Rect) {
+        self.stroke(pts, thickness, c, area, None);
+    }
+
+    /// A soft halo around a polyline: `strength` at the line, fading to nothing at `radius`.
+    pub fn glow(&mut self, pts: &[(f32, f32)], radius: f32, c: Rgb, area: Rect, strength: f32) {
+        self.stroke(pts, radius * 2.0, c, area, Some(strength));
+    }
+
+    fn stroke(&mut self, pts: &[(f32, f32)], thickness: f32, c: Rgb, area: Rect, glow: Option<f32>) {
         let Some(r) = self.clip(area) else { return };
         if pts.len() < 2 {
             if let Some(&(x, y)) = pts.first() {
@@ -160,7 +169,11 @@ impl Canvas {
             for x in 0..rw {
                 let d = best[y * rw + x];
                 if d < reach {
-                    self.blend(r.x + x as i32, r.y + y as i32, c, (half + 0.5 - d).clamp(0.0, 1.0));
+                    let a = match glow {
+                        Some(k) => k * (1.0 - d / reach).powi(2),
+                        None => (half + 0.5 - d).clamp(0.0, 1.0),
+                    };
+                    self.blend(r.x + x as i32, r.y + y as i32, c, a);
                 }
             }
         }

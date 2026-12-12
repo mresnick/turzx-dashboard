@@ -13,6 +13,7 @@
 mod gfx;
 mod layout;
 mod lcars;
+mod picard;
 mod lcd;
 mod sensors;
 
@@ -69,7 +70,7 @@ struct Config {
     disk: String,
     cpu_name: String,
     gpu_name: String,
-    lcars: bool,
+    theme: layout::Theme,
     clock_24h: bool,
     graph_fps: u32,
     fahrenheit: bool,
@@ -110,7 +111,7 @@ ping = 8.8.8.8
 # Drive for the storage panel
 disk = C:\
 
-# Look: default (cards) or lcars (Star Trek-style frame)
+# Look: default (cards), lcars (classic Star Trek frame) or picard (slim 25th-century LCARS)
 theme = default
 
 # Names shown in the card headers: auto (detected), or any text
@@ -160,7 +161,11 @@ impl Config {
             disk: get("disk", r"C:\"),
             cpu_name: get("cpu_name", "auto"),
             gpu_name: get("gpu_name", "auto"),
-            lcars: get("theme", "default").trim().eq_ignore_ascii_case("lcars"),
+            theme: match get("theme", "default").trim().to_ascii_lowercase().as_str() {
+                "lcars" => layout::Theme::Lcars,
+                "picard" => layout::Theme::Picard,
+                _ => layout::Theme::Default,
+            },
             clock_24h: yes(&get("clock_24h", "false")),
             graph_fps: get("graph_fps", "10").parse::<u32>().unwrap_or(10).clamp(1, 30),
             fahrenheit: get("temperature", "C").trim().eq_ignore_ascii_case("F"),
@@ -725,7 +730,7 @@ fn main() {
         gpu: if auto(&cfg.gpu_name) { sensors::Gpu::new().ok().and_then(|g| g.name()).unwrap_or_else(|| "GPU".into()) } else { cfg.gpu_name.clone() },
         disk: cfg.disk.trim_end_matches('\\').to_string(),
         accent: cfg.accent,
-        lcars: cfg.lcars,
+        theme: cfg.theme,
     };
     sensors::CLOCK_24H.store(cfg.clock_24h, Ordering::Relaxed);
     let widgets = layout::widgets(&labels);

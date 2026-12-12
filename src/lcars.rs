@@ -59,16 +59,16 @@ pub fn widgets(_labels: &Labels) -> Vec<Widget> {
         v.push(text(ids[0], Rect::new(x0 - 2, 64, 260, 120), NarrowLight, 130, COLORS[i], Left));
         v.push(text(ids[1], Rect::new(mx, 98, x1 - mx, 56), Narrow, 52, SUN, Left));
         v.push(text(ids[2], Rect::new(mx, 192, x1 - mx, 50), Narrow, 46, SUN, Left));
-        v.push(Widget { id: ids[3], rect: Rect::new(x0, GRAPH_Y, x1 - x0 + 1, GRAPH_H), kind: Kind::Graph { color: COLORS[i] } });
+        v.push(Widget { id: ids[3], rect: Rect::new(x0, GRAPH_Y, x1 - x0 + 1, GRAPH_H), kind: Kind::Graph { color: COLORS[i], glow: false } });
     }
     let (x0, x1) = SECTIONS[2];
     let w = x1 - x0;
     v.push(text(Id::MemPct, Rect::new(x0 - 2, 64, w, 112), NarrowLight, 112, COLORS[2], Left));
     v.push(text(Id::MemUsed, Rect::new(x0, 184, w, 32), Narrow, 30, SUN, Left));
-    v.push(Widget { id: Id::MemBar, rect: Rect::new(x0, 226, w + 1, 16), kind: Kind::Bar { color: COLORS[2] } });
+    v.push(Widget { id: Id::MemBar, rect: Rect::new(x0, 226, w + 1, 16), kind: Kind::Bar { color: COLORS[2], segment: 0 } });
     v.push(text(Id::DiskPct, Rect::new(x0, 300, 150, 54), NarrowLight, 54, SUN, Left));
     v.push(text(Id::DiskFree, Rect::new(x1 - 170, 310, 170, 36), Narrow, 34, SUN, Right));
-    v.push(Widget { id: Id::DiskBar, rect: Rect::new(x0, 370, w + 1, 16), kind: Kind::Bar { color: LILAC } });
+    v.push(Widget { id: Id::DiskBar, rect: Rect::new(x0, 370, w + 1, 16), kind: Kind::Bar { color: LILAC, segment: 0 } });
     let (x0, x1) = SECTIONS[3];
     let w = x1 - x0;
     v.push(text(Id::Clock, Rect::new(x0, 60, w, 104), NarrowLight, 108, ORANGE, Center));
