@@ -1,0 +1,68 @@
+# turzx-dashboard
+
+A tiny system dashboard for the TURZX / Turing 8.8" USB screen inside a PC case.
+CPU, GPU, memory, storage, network and clock, on one 1920×480 screen.
+
+![preview](docs/preview.png)
+
+> **Only for the 8.8" 1920×480 model** (Turing / TURZX "revision C"; it reports itself as `chs_88inch`).
+> The layout is drawn for exactly that resolution, so other sizes and models (3.5", 5", 2.1", WeAct, …) won't work.
+> For those, use [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python).
+
+One 1 MB Windows exe, about 8 MB of RAM and under 1% of one CPU core.
+
+## What it does
+
+- Updates once a second, redrawing only what changed.
+- Turns the screen off when the PC sleeps and reconnects when it wakes. If the screen's USB link gets stuck, it restarts that device itself.
+- Shows a dim clock while the monitors are asleep.
+- Reads sensors straight from Windows: no LibreHardwareMonitor, no NVIDIA library.
+  CPU temperature comes from the [PawnIO](https://pawnio.eu) driver (AMD Zen only).
+
+## Install
+
+Needs Windows 10/11, the screen, and [Rust](https://rustup.rs) (`stable-x86_64-pc-windows-gnu` works without Visual Studio).
+
+```powershell
+cargo build --release
+# once, as admin: installs PawnIO, registers a logon task that runs the exe elevated
+powershell -ExecutionPolicy Bypass -File setup-turzx-dashboard.ps1
+```
+
+After code changes, rebuild and restart it with `update-turzx-dashboard.ps1`. It doesn't need admin.
+
+## Configure
+
+Edit `bin\turzx-dashboard.ini`, which is created on first run, then run `update-turzx-dashboard.ps1 -NoBuild`.
+Each setting is commented in the file:
+
+| Setting | Default | |
+|---|---|---|
+| `brightness`, `idle_brightness` | 35, 15 | Backlight %, for the dashboard and for the clock shown while monitors sleep (0 = off) |
+| `flip` | false | Screen mounted upside down |
+| `net`, `ping`, `disk` | auto, 8.8.8.8, C:\ | Network adapter (auto = the one in use), host to ping, drive to show |
+| `cpu_name`, `gpu_name` | auto | Card titles (auto = detected) |
+| `clock_24h`, `temperature`, `net_bits` | false, C, false | 24-hour clock, °C or °F, Mb/s instead of MB/s |
+| `cpu_color` … `network_color` | | Accent colours, as hex |
+| `port` | auto | Serial port, if detection picks the wrong one |
+
+The log is at `bin\turzx-dashboard.log`.
+
+## Code
+
+| File | Job |
+|---|---|
+| `src/main.rs` | Main loop, config, sleep/wake and display on/off, recovery |
+| `src/sensors.rs` | Windows performance counters, PawnIO, D3DKMT, memory, disk, network, ping |
+| `src/layout.rs` | Colours, card layout, the widgets: change this to rearrange the screen |
+| `src/gfx.rs` | Drawing, fonts, PNG output |
+| `src/lcd.rs` | Serial port, the screen's protocol, finding the port, USB restart |
+
+Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock).
+Print sensor readings: `--sensors`.
+
+## Credits
+
+The screen protocol was worked out from [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) by Matthieu Houdebine (GPL-3.0, like this project).
+`assets/AMDFamily17.bin` is a signed PawnIO module, as shipped by [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor).
+Roboto font under the Apache 2.0 license (`assets/LICENSE.txt`).

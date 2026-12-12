@@ -1,0 +1,35 @@
+# Builds the dashboard on Windows. The exe is attached to each run as an artifact,
+# and to a GitHub release when a tag like v1.0 is pushed.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check the exe renders a frame
+        run: target/release/turzx-dashboard.exe --sim preview.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turzx-dashboard
+          path: |
+            target/release/turzx-dashboard.exe
+            preview.png
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: gh release create "$GITHUB_REF_NAME" target/release/turzx-dashboard.exe --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
