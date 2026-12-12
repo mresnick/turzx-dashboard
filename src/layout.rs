@@ -45,8 +45,6 @@ pub enum Theme {
     Lcars,
     /// Slim 25th-century LCARS with glass panels (picard.rs)
     Picard,
-    /// Babylon 5 Earthforce console (b5.rs)
-    B5,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,9 +101,7 @@ pub fn widgets(labels: &Labels) -> Vec<Widget> {
     match labels.theme {
         Theme::Default => default_widgets(labels),
         Theme::Lcars => crate::lcars::widgets(labels),
-        Theme::Picard => crate::picard::widgets(labels),
-        Theme::B5 => crate::b5::widgets(labels),
-    }
+        Theme::Picard => crate::picard::widgets(labels),    }
 }
 
 /// Draw the static background, clipped to the canvas.
@@ -113,9 +109,7 @@ pub fn draw_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
     match labels.theme {
         Theme::Default => default_background(cv, f, labels),
         Theme::Lcars => crate::lcars::draw_background(cv, f, labels),
-        Theme::Picard => crate::picard::draw_background(cv, f, labels),
-        Theme::B5 => crate::b5::draw_background(cv, f, labels),
-    }
+        Theme::Picard => crate::picard::draw_background(cv, f, labels),    }
 }
 
 fn default_widgets(labels: &Labels) -> Vec<Widget> {
@@ -293,9 +287,7 @@ pub fn render_clock(f: &mut Fonts, labels: &Labels, rect: Rect, clock: &str, dat
     let (big, small, time_c, date_c) = match labels.theme {
         Theme::Default => (Font::Light, Font::Regular, VALUE, SUB),
         Theme::Lcars => (Font::NarrowLight, Font::Narrow, crate::lcars::ORANGE, crate::lcars::SUN),
-        Theme::Picard => (Font::NarrowLight, Font::Narrow, crate::picard::ICE, crate::picard::SKY),
-        Theme::B5 => (Font::NarrowLight, Font::Narrow, crate::b5::ICE, crate::b5::CYAN),
-    };
+        Theme::Picard => (Font::NarrowLight, Font::Narrow, crate::picard::ICE, crate::picard::SKY),    };
     f.value(&mut cv, big, 300, clock, Rect::new(0, 95, W, 230), time_c, HAlign::Center);
     f.label(&mut cv, small, 40, date, W as f32 / 2.0, 355.0, date_c, 3.0, HAlign::Center);
     cv

@@ -13,10 +13,6 @@ Or `theme = picard`, the greyer Star Trek: Picard look (palette after [TheLCARS.
 
 ![Picard preview](docs/preview-picard.png)
 
-Or `theme = b5`, a Babylon 5 Earthforce console:
-
-![Babylon 5 preview](docs/preview-b5.png)
-
 > **Only for the 8.8" 1920×480 model** (Turing / TURZX "revision C"; it reports itself as `chs_88inch`).
 > The layout is drawn for exactly that resolution, so other sizes and models (3.5", 5", 2.1", WeAct, …) won't work.
 > For those, use [turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python).
@@ -50,7 +46,7 @@ Each setting is commented in the file:
 
 | Setting | Default | |
 |---|---|---|
-| `theme` | default | `default` (cards), `lcars` (classic Star Trek frame), `picard` (Star Trek: Picard) or `b5` (Babylon 5) |
+| `theme` | default | `default` (cards), `lcars` (classic Star Trek frame) or `picard` (Star Trek: Picard) |
 | `graph_fps` | 10 | Graph frames per second; 1 = jump once a second (lightest) |
 | `brightness`, `idle_brightness` | 35, 15 | Backlight %, for the dashboard and for the clock shown while monitors sleep (0 = off) |
 | `flip` | false | Screen mounted upside down |
@@ -69,7 +65,7 @@ The log is at `bin\turzx-dashboard.log`.
 | `src/main.rs` | Main loop, config, sleep/wake and display on/off, recovery |
 | `src/sensors.rs` | Windows performance counters, PawnIO, D3DKMT, memory, disk, network, ping |
 | `src/layout.rs` | Colours, card layout, the widgets: change this to rearrange the screen |
-| `src/lcars.rs`, `src/picard.rs`, `src/b5.rs` | The sci-fi themes' frames and layouts |
+| `src/lcars.rs`, `src/picard.rs` | The two LCARS themes' frames and layouts |
 | `src/gfx.rs` | Drawing, fonts, PNG output |
 | `src/lcd.rs` | Serial port, the screen's protocol, finding the port, USB restart |
 

@@ -108,33 +108,6 @@ impl Canvas {
         }
     }
 
-    /// Anti-aliased panel with its top-left and bottom-right corners cut off at 45 degrees
-    /// (`cut` pixels along each side), filled, with an outline `edge_w` pixels wide.
-    pub fn chamfer_rect(&mut self, area: Rect, cut: f32, fill: Rgb, edge: Rgb, edge_w: f32) {
-        let Some(r) = self.clip(area) else { return };
-        let (x0, y0) = (area.x as f32, area.y as f32);
-        let (x1, y1) = (x0 + area.w as f32, y0 + area.h as f32);
-        let k = std::f32::consts::FRAC_1_SQRT_2;
-        for y in r.y..r.y + r.h {
-            for x in r.x..r.x + r.w {
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                // signed distance to the outline (negative inside): box sides and the two cuts
-                let d = (x0 - px)
-                    .max(px - x1)
-                    .max(y0 - py)
-                    .max(py - y1)
-                    .max((cut - (px - x0) - (py - y0)) * k)
-                    .max((cut - (x1 - px) - (y1 - py)) * k);
-                let outer = (0.5 - d).clamp(0.0, 1.0);
-                if outer > 0.0 {
-                    let inner = (0.5 - (d + edge_w)).clamp(0.0, 1.0);
-                    self.blend(x, y, edge, outer);
-                    self.blend(x, y, fill, inner);
-                }
-            }
-        }
-    }
-
     /// Anti-aliased filled circle.
     pub fn dot(&mut self, cx: f32, cy: f32, radius: f32, c: Rgb) {
         let area = Rect::new((cx - radius - 1.0) as i32, (cy - radius - 1.0) as i32, (radius * 2.0 + 3.0) as i32, (radius * 2.0 + 3.0) as i32);

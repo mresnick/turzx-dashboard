@@ -13,7 +13,6 @@
 mod gfx;
 mod layout;
 mod lcars;
-mod b5;
 mod picard;
 mod lcd;
 mod sensors;
@@ -112,8 +111,7 @@ ping = 8.8.8.8
 # Drive for the storage panel
 disk = C:\
 
-# Look: default (cards), lcars (classic Star Trek frame), picard (Star Trek: Picard)
-# or b5 (Babylon 5 Earthforce console)
+# Look: default (cards), lcars (classic Star Trek frame) or picard (Star Trek: Picard)
 theme = default
 
 # Names shown in the card headers: auto (detected), or any text
@@ -165,9 +163,7 @@ impl Config {
             gpu_name: get("gpu_name", "auto"),
             theme: match get("theme", "default").trim().to_ascii_lowercase().as_str() {
                 "lcars" => layout::Theme::Lcars,
-                "picard" => layout::Theme::Picard,
-                "b5" | "babylon5" => layout::Theme::B5,
-                _ => layout::Theme::Default,
+                "picard" => layout::Theme::Picard,                _ => layout::Theme::Default,
             },
             clock_24h: yes(&get("clock_24h", "false")),
             graph_fps: get("graph_fps", "10").parse::<u32>().unwrap_or(10).clamp(1, 30),
