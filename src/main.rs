@@ -569,6 +569,7 @@ fn start_watchdog() {
 // Main loop
 
 const RESUMED: &str = "resumed from sleep";
+const DISPLAYS_ON: &str = "displays on";
 
 /// Drive a connected screen until an I/O error occurs.
 ///
@@ -611,14 +612,11 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
                 clock_shown = Some(show_clock(lcd, fonts, labels, cfg)?);
             }
             Wake::Display(true) if clock_shown.is_some() => {
-                log("displays on: showing dashboard");
-                stage(1);
-                last = sens.sample(widgets);
-                stage(2);
-                lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
-                stage(4);
-                lcd.set_brightness(cfg.brightness)?;
-                clock_shown = None;
+                // Reconnect from scratch rather than just redrawing: after a long spell of clock
+                // mode the screen sometimes showed the first dashboard frame and then ignored
+                // every update (while still answering), until the program was restarted.
+                log("displays on: reconnecting to show the dashboard");
+                return Err(std::io::Error::other(DISPLAYS_ON));
             }
             _ => {}
         }
@@ -904,6 +902,9 @@ fn main() {
             }),
         };
         let Err(e) = result else { continue };
+        if e.to_string() == DISPLAYS_ON {
+            continue;
+        }
         if e.to_string() == RESUMED {
             log("PC woke up: reconnecting");
             // give USB a moment to come back, then reconnect straight away
