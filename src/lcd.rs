@@ -317,6 +317,8 @@ impl<'a> Framer<'a> {
 pub struct Lcd {
     s: Serial,
     count: u32,
+    /// Status queries in a row that got no reply (the screen stopped taking updates).
+    silent: u32,
     /// Panel mounted upside down relative to the default landscape orientation.
     flip: bool,
     pub port: String,
@@ -326,7 +328,7 @@ pub struct Lcd {
 impl Lcd {
     pub fn connect(port: &str, flip: bool, brightness: u8) -> io::Result<Lcd> {
         let s = Serial::open(port)?;
-        let mut lcd = Lcd { s, count: 0, flip, port: port.to_string(), id: String::new() };
+        let mut lcd = Lcd { s, count: 0, silent: 0, flip, port: port.to_string(), id: String::new() };
         lcd.id = lcd.hello()?;
         lcd.cmd(&[OPTIONS, &[0x00, 0x00, 0x00, 0x00]].concat(), 0)?; // default start mode, no HW flip, no sleep
         lcd.cmd(STOP_VIDEO, 0)?;
@@ -443,7 +445,17 @@ impl Lcd {
             self.cmd(&raw, 0)?;
         }
         self.cmd(QUERY_STATUS, 0)?;
-        self.s.read(1024)?;
+        // A healthy screen always answers. One that has stopped taking updates goes quiet
+        // while writes still succeed, which would leave a frozen picture: fail so the caller
+        // reconnects.
+        if self.s.read(1024)?.is_empty() {
+            self.silent += 1;
+            if self.silent >= 3 {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "screen stopped answering"));
+            }
+        } else {
+            self.silent = 0;
+        }
         self.count = self.count.wrapping_add(1);
         Ok(())
     }
