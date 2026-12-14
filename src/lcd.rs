@@ -319,6 +319,11 @@ pub struct Lcd {
     count: u32,
     /// Status queries in a row that got no reply (the screen stopped taking updates).
     silent: u32,
+    /// Status replies in a row asking for a resend.
+    resend: u32,
+    /// The last status reply, and how many distinct ones were logged on this connection.
+    last_reply: Vec<u8>,
+    replies_logged: u32,
     /// Panel mounted upside down relative to the default landscape orientation.
     flip: bool,
     pub port: String,
@@ -328,7 +333,7 @@ pub struct Lcd {
 impl Lcd {
     pub fn connect(port: &str, flip: bool, brightness: u8) -> io::Result<Lcd> {
         let s = Serial::open(port)?;
-        let mut lcd = Lcd { s, count: 0, silent: 0, flip, port: port.to_string(), id: String::new() };
+        let mut lcd = Lcd { s, count: 0, silent: 0, resend: 0, last_reply: Vec::new(), replies_logged: 0, flip, port: port.to_string(), id: String::new() };
         lcd.id = lcd.hello()?;
         lcd.cmd(&[OPTIONS, &[0x00, 0x00, 0x00, 0x00]].concat(), 0)?; // default start mode, no HW flip, no sleep
         lcd.cmd(STOP_VIDEO, 0)?;
@@ -404,8 +409,40 @@ impl Lcd {
         }
         fr.finish(&[])?;
         self.s.read(1024)?;
+        self.query_status()
+    }
+
+    /// Ask for the screen's status after an update. A healthy screen always answers; one that has
+    /// stopped taking updates may go quiet while writes still succeed, which would leave a frozen
+    /// picture, so three silent replies in a row are an error (the caller then reconnects).
+    /// Replies are logged when they change, to help diagnose a screen that answers but freezes.
+    fn query_status(&mut self) -> io::Result<()> {
         self.cmd(QUERY_STATUS, 0)?;
-        self.s.read(1024)?;
+        let reply = self.s.read(1024)?;
+        if reply.is_empty() {
+            self.silent += 1;
+            if self.silent >= 3 {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "screen stopped answering"));
+            }
+            return Ok(());
+        }
+        self.silent = 0;
+        // The reply reads like "needReSend:0|renderCnt:0". A screen asking for a resend has
+        // probably dropped updates: if it keeps asking, reconnect (which sends a full frame).
+        if reply.windows(12).any(|w| w == b"needReSend:1") {
+            self.resend += 1;
+            if self.resend >= 3 {
+                return Err(io::Error::other("screen asked for a resend"));
+            }
+        } else {
+            self.resend = 0;
+        }
+        if reply != self.last_reply && self.replies_logged < 30 {
+            self.replies_logged += 1;
+            let text: String = reply.iter().take(96).map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' }).collect();
+            crate::log(format!("screen status ({} bytes): {}", reply.len(), text.trim_end_matches('.')));
+            self.last_reply = reply;
+        }
         Ok(())
     }
 
@@ -444,18 +481,7 @@ impl Lcd {
             raw.extend_from_slice(&[0xef, 0x69]);
             self.cmd(&raw, 0)?;
         }
-        self.cmd(QUERY_STATUS, 0)?;
-        // A healthy screen always answers. One that has stopped taking updates goes quiet
-        // while writes still succeed, which would leave a frozen picture: fail so the caller
-        // reconnects.
-        if self.s.read(1024)?.is_empty() {
-            self.silent += 1;
-            if self.silent >= 3 {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "screen stopped answering"));
-            }
-        } else {
-            self.silent = 0;
-        }
+        self.query_status()?;
         self.count = self.count.wrapping_add(1);
         Ok(())
     }

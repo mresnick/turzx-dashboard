@@ -277,9 +277,6 @@ pub fn render_graph(f: &mut Fonts, labels: &Labels, w: &Widget, vals: &[f32], ph
 // ---------------------------------------------------------------------------------------------
 // Idle clock (shown while the monitors are asleep)
 
-/// The part of the screen the idle clock redraws when the time changes.
-pub const CLOCK_AREA: Rect = Rect { x: 240, y: 60, w: 1440, h: 380 };
-
 /// Draw the part of the idle-clock screen inside `rect`: big time, date underneath, on black.
 pub fn render_clock(f: &mut Fonts, labels: &Labels, rect: Rect, clock: &str, date: &str) -> Canvas {
     let mut cv = Canvas::new(rect);

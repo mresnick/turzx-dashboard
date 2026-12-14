@@ -646,7 +646,9 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
                 let now = sensors::now();
                 let text = format!("{}|{}", now.clock, now.date);
                 if *shown != text {
-                    lcd.update(&layout::render_clock(fonts, labels, layout::CLOCK_AREA, &now.clock, &now.date))?;
+                    // A whole frame, not a partial update: the screen sometimes keeps answering
+                    // but ignores partial updates for hours, while full frames still show.
+                    lcd.full_frame(|r| layout::render_clock(fonts, labels, r, &now.clock, &now.date))?;
                     *shown = text;
                 }
                 return Ok(());
