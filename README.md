@@ -55,10 +55,43 @@ Each setting is commented in the file:
 | `clock_24h`, `temperature`, `net_bits` | false, C, false | 24-hour clock, °C or °F, Mb/s instead of MB/s |
 | `cpu_color` … `network_color` | | Accent colours, as hex (default theme) |
 | `openrgb` | off | Match the accents to the PC's RGB lighting: the address of [OpenRGB](https://openrgb.org)'s SDK server, usually `127.0.0.1:6742` (turn the server on in OpenRGB). Lighting that is off, white or a rainbow of every colour falls back to the colours above |
-| `effect`, `effect_universe` | off, 4 | Take part in OpenRGB's lighting effects as one more RGB device, so they flow across the screen: the address to receive them on, such as `127.0.0.2`. In OpenRGB this is an E1.31 device of 256 LEDs (a 32 x 8 grid) placed in the Visual Map; `tools/openrgb-add-dashboard.ps1` (run as admin) sets that up. Default theme only |
+| `effect`, `effect_universe` | off, 4 | Take part in OpenRGB's lighting effects as one more RGB device, so they flow across the screen: the address to receive them on, such as `127.0.0.2`. OpenRGB needs it as a device: see [OpenRGB](#openrgb). Default theme only |
 | `port` | auto | Serial port, if detection picks the wrong one |
 
 The log is at `bin\turzx-dashboard.log`.
+
+## OpenRGB
+
+**Effects on the screen.** With `effect = 127.0.0.2` in the ini, the dashboard listens for lighting data like an RGB device (E1.31, UDP port 5568) and spreads it over the screen as a 32 x 8 grid. OpenRGB needs two things: the device, and its place in the Visual Map plugin's picture. Either do them in OpenRGB's windows, or edit its files with OpenRGB closed.
+
+1. **The device.** In OpenRGB: Settings → E1.31 Devices → add one. Or in the config file (`%APPDATA%\OpenRGB\OpenRGB.json`, or `service_config\OpenRGB.json` in OpenRGB's folder when it runs as a service, which needs admin), add to `E131Devices.devices`:
+
+   ```json
+   { "name": "TURZX Dashboard", "ip": "127.0.0.2", "num_leds": 256, "start_universe": 4,
+     "start_channel": 1, "universe_size": 510, "keepalive_time": 1000 }
+   ```
+
+   510 channels a universe keeps every LED within one universe; 256 LEDs then span universes 4 and 5, which is what `effect_universe = 4` expects. Use another address than an E1.31 receiver already on 127.0.0.1. Restart OpenRGB (and its service, if it has one) so it finds the device.
+
+2. **Its place in the Visual Map.** In OpenRGB: Visual Map tab → add "TURZX Dashboard" to your map, give it a custom 32 x 8 shape (LED 0 top left, row by row) and move it to where the screen sits among your other devices. Or in the map's file (`%APPDATA%\OpenRGB\plugins\settings\virtual-controllers\<map name>`), add to `ctrl_zones`:
+
+   ```json
+   { "controller": { "name": "TURZX Dashboard", "vendor": "", "description": "E1.31 Streaming ACN Device",
+                     "version": "", "serial": "", "location": "E1.31: Unicast 127.0.0.2, Universes 4, 5" },
+     "custom_zone_name": "", "zone_idx": 0,
+     "settings": { "shape": 2, "x": 94, "y": 0, "scale": 0.9, "led_spacing": 1, "reverse": false,
+                   "custom_shape": { "w": 32, "h": 8, "led_positions": [
+                       { "led_num": 0, "x": 0, "y": 0 }, { "led_num": 1, "x": 1, "y": 0 }, "... up to",
+                       { "led_num": 255, "x": 31, "y": 7 } ] } } }
+   ```
+
+   `led_positions` lists all 256 LEDs: LED n at x = n mod 32, y = n div 32. `x`, `y` and `scale` place the grid on the map; copy them from a device next to the screen and adjust. The controller fields must match what OpenRGB reports for the device (the `--rgb` option prints its name). Restart the client running the Visual Map.
+
+   Keep backups out of the `virtual-controllers` folder: the Visual Map loads every file there as a device, and a second copy of a map crashes OpenRGB's Shaders effect.
+
+Check it: the log says "lighting effect: following it" once frames arrive, and `--rgb` lists TURZX Dashboard with 256 LEDs.
+
+**Lighting themes** for the whole setup, dashboard included, are in the separate [openrgb-themes](https://github.com/mresnick/openrgb-themes) repository.
 
 ## Code
 
