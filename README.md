@@ -23,7 +23,7 @@ One small Windows exe, about 8 MB of RAM and around 3% of one CPU core with smoo
 
 - Reads sensors once a second and redraws only what changed; the graphs scroll smoothly in between.
 - Turns the screen off when the PC sleeps and reconnects when it wakes. If the screen's USB link gets stuck, it restarts that device itself.
-- Shows a dim clock while the monitors are asleep.
+- Shows a dim clock while the monitors are asleep, or keeps showing the dashboard.
 - Reads sensors straight from Windows: no LibreHardwareMonitor, no NVIDIA library.
   CPU temperature comes from the [PawnIO](https://pawnio.eu) driver (AMD Zen only).
 
@@ -49,6 +49,7 @@ Each setting is commented in the file:
 | `theme` | default | `default` (cards), `lcars` (classic Star Trek frame) or `picard` (Star Trek: Picard) |
 | `graph_fps` | 10 | Graph frames per second; 1 = jump once a second (lightest) |
 | `brightness`, `idle_brightness` | 35, 15 | Backlight %, for the dashboard and for the clock shown while monitors sleep (0 = off) |
+| `monitors_off` | clock | While the monitors sleep: `clock` (the dim clock) or `dashboard` (keep showing it). The screen always turns off while the PC itself sleeps |
 | `flip` | false | Screen mounted upside down |
 | `net`, `ping`, `disk` | auto, 8.8.8.8, C:\ | Network adapter (auto = the one in use), host to ping, drive to show |
 | `cpu_name`, `gpu_name` | auto | Card titles (auto = detected) |

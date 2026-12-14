@@ -66,6 +66,8 @@ struct Config {
     port: String,
     brightness: u8,
     idle_brightness: u8,
+    /// Show the clock while the monitors are asleep (else the dashboard stays up).
+    idle_clock: bool,
     flip: bool,
     net: String,
     ping: String,
@@ -105,7 +107,10 @@ const DEFAULT_CONFIG: &str = r#"# turzx-dashboard settings. Restart the dashboar
 port = auto
 # Backlight brightness, 0-100
 brightness = 35
-# Brightness of the clock shown while the monitors are asleep (0 = screen off)
+# While the monitors are asleep: clock (a dim clock), or dashboard (keep showing it).
+# The screen always turns off while the PC itself sleeps.
+monitors_off = clock
+# Brightness of that clock (0 = screen off instead)
 idle_brightness = 15
 # Screen mounted upside down?
 flip = false
@@ -175,6 +180,7 @@ impl Config {
             port: get("port", "auto"),
             brightness: get("brightness", "35").parse().unwrap_or(35),
             idle_brightness: get("idle_brightness", "15").parse().unwrap_or(15),
+            idle_clock: !get("monitors_off", "clock").eq_ignore_ascii_case("dashboard"),
             flip: yes(&get("flip", "false")),
             net: get("net", "auto"),
             ping: get("ping", "8.8.8.8"),
@@ -602,7 +608,8 @@ const DISPLAYS_ON: &str = "displays on";
 
 /// Drive a connected screen until an I/O error occurs.
 ///
-/// Two modes: the dashboard, and (while the monitors are asleep) a dim full-screen clock.
+/// Two modes: the dashboard, and (while the monitors are asleep, if `monitors_off = clock`) a
+/// dim full-screen clock.
 fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, light: &mut Lighting) -> std::io::Result<()> {
     heartbeat();
     stage(1);
@@ -613,7 +620,7 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
     let mut last = sens.sample(widgets);
     // The clock text currently on screen in clock mode; None = showing the dashboard.
     let mut clock_shown: Option<String> = None;
-    if displays_on() {
+    if displays_on() || !cfg.idle_clock {
         stage(2);
         lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
     } else {
@@ -640,6 +647,9 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
                 unwatch();
                 handle_suspend(lcd);
                 return Err(std::io::Error::other(RESUMED));
+            }
+            Wake::Display(on) if !cfg.idle_clock => {
+                log(if on { "displays on" } else { "displays off: keeping the dashboard" });
             }
             Wake::Display(false) if clock_shown.is_none() => {
                 log("displays off: showing clock");
