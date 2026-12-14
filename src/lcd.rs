@@ -409,6 +409,9 @@ impl Lcd {
         }
         fr.finish(&[])?;
         self.s.read(1024)?;
+        // A full frame restarts the screen's count of partial updates: number them from 0 again,
+        // or it asks for a resend of every one that follows.
+        self.count = 0;
         self.query_status()
     }
 

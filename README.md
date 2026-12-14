@@ -54,6 +54,7 @@ Each setting is commented in the file:
 | `cpu_name`, `gpu_name` | auto | Card titles (auto = detected) |
 | `clock_24h`, `temperature`, `net_bits` | false, C, false | 24-hour clock, °C or °F, Mb/s instead of MB/s |
 | `cpu_color` … `network_color` | | Accent colours, as hex (default theme) |
+| `openrgb` | off | Match the accents to the PC's RGB lighting: the address of [OpenRGB](https://openrgb.org)'s SDK server, usually `127.0.0.1:6742` (turn the server on in OpenRGB). Lighting that is off, white or a rainbow of every colour falls back to the colours above |
 | `port` | auto | Serial port, if detection picks the wrong one |
 
 The log is at `bin\turzx-dashboard.log`.
@@ -68,8 +69,9 @@ The log is at `bin\turzx-dashboard.log`.
 | `src/lcars.rs`, `src/picard.rs` | The two LCARS themes' frames and layouts |
 | `src/gfx.rs` | Drawing, fonts, PNG output |
 | `src/lcd.rs` | Serial port, the screen's protocol, finding the port, USB restart |
+| `src/openrgb.rs` | OpenRGB SDK client: lighting colours to accent colours |
 
-Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock).
+Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock). `--rgb` prints what OpenRGB reports and the palette made from it; `cargo run --example fake_openrgb` serves test colours.
 Print sensor readings: `--sensors`.
 Screenshot of what is on the screen right now: create an empty `bin\screenshot.request`; within a second the dashboard saves `bin\screenshot.png`.
 If the main loop ever stalls for 60 s, a watchdog logs where, saves a snapshot to `bin\hang-*.dmp` and restarts; `tools/readdump.py` lists what it was doing.

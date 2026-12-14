@@ -15,6 +15,7 @@ mod layout;
 mod lcars;
 mod picard;
 mod lcd;
+mod openrgb;
 mod sensors;
 
 use std::collections::VecDeque;
@@ -76,6 +77,8 @@ struct Config {
     fahrenheit: bool,
     bits: bool,
     accent: [gfx::Rgb; 4],
+    /// OpenRGB SDK server to take accent colours from, or empty for none.
+    openrgb: String,
 }
 
 fn yes(v: &str) -> bool {
@@ -134,6 +137,12 @@ cpu_color = #5ac8fa
 gpu_color = #7ee787
 memory_color = #c3a6ff
 network_color = #ffb86b
+
+# Match the accent colours to the PC's RGB lighting, read from OpenRGB's SDK server: off, or
+# its address, usually 127.0.0.1:6742 (turn the server on in OpenRGB). When the lighting is
+# off, white or a rainbow of every colour, the colours above are used. Only the default theme
+# has accent colours.
+openrgb = off
 "#;
 
 impl Config {
@@ -173,6 +182,10 @@ impl Config {
                 let d = layout::ACCENTS;
                 let c = |k: &str, i: usize| hex_color(&get(k, "")).unwrap_or(d[i]);
                 [c("cpu_color", 0), c("gpu_color", 1), c("memory_color", 2), c("network_color", 3)]
+            },
+            openrgb: match get("openrgb", "off").trim() {
+                v if v.is_empty() || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") => String::new(),
+                v => v.to_string(),
             },
         }
     }
@@ -574,9 +587,10 @@ const DISPLAYS_ON: &str = "displays on";
 /// Drive a connected screen until an I/O error occurs.
 ///
 /// Two modes: the dashboard, and (while the monitors are asleep) a dim full-screen clock.
-fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], cfg: &Config) -> std::io::Result<()> {
+fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, rgb: Option<&openrgb::Shared>) -> std::io::Result<()> {
     heartbeat();
     stage(1);
+    recolor(labels, widgets, cfg, rgb);
     let mut last = sens.sample(widgets);
     // The clock text currently on screen in clock mode; None = showing the dashboard.
     let mut clock_shown: Option<String> = None;
@@ -629,6 +643,11 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
         let new_second = now.second != last_second;
         last_second = now.second;
         let phase = now.millis as f32 / 1000.0;
+        // The lighting changed colour: redraw everything in the new accents.
+        if new_second && clock_shown.is_none() && recolor(labels, widgets, cfg, rgb) {
+            stage(2);
+            lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
+        }
         let tick = catch_unwind(AssertUnwindSafe(|| -> std::io::Result<()> {
             if !new_second {
                 // between readings: just scroll the graphs
@@ -685,6 +704,18 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &Label
     }
 }
 
+/// Set the accents to the lighting's palette (or the configured colours when there is none).
+/// Returns whether they changed; the widgets are rebuilt to match.
+fn recolor(labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, rgb: Option<&openrgb::Shared>) -> bool {
+    let want = rgb.and_then(|r| *r.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(cfg.accent);
+    if want == labels.accent {
+        return false;
+    }
+    labels.accent = want;
+    *widgets = layout::widgets(labels);
+    true
+}
+
 /// If `screenshot.request` exists next to the exe, save the current dashboard (exactly what is
 /// on the screen, upright) as `screenshot.png` and remove the request.
 fn save_screenshot_if_requested(fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value]) {
@@ -724,7 +755,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cfg = Config::load();
     let auto = |v: &str| v.eq_ignore_ascii_case("auto");
-    let labels = Labels {
+    let mut labels = Labels {
         cpu: if auto(&cfg.cpu_name) { sensors::cpu_name().unwrap_or_else(|| "CPU".into()) } else { cfg.cpu_name.clone() },
         gpu: if auto(&cfg.gpu_name) { sensors::Gpu::new().ok().and_then(|g| g.name()).unwrap_or_else(|| "GPU".into()) } else { cfg.gpu_name.clone() },
         disk: cfg.disk.trim_end_matches('\\').to_string(),
@@ -732,7 +763,7 @@ fn main() {
         theme: cfg.theme,
     };
     sensors::CLOCK_24H.store(cfg.clock_24h, Ordering::Relaxed);
-    let widgets = layout::widgets(&labels);
+    let mut widgets = layout::widgets(&labels);
     let mut fonts = Fonts::load();
 
     if let Some(i) = args.iter().position(|a| a == "--sim-clock") {
@@ -745,6 +776,12 @@ fn main() {
 
     if let Some(i) = args.iter().position(|a| a == "--sim") {
         let out = args.get(i + 1).cloned().unwrap_or_else(|| "sim.png".into());
+        if !cfg.openrgb.is_empty() && cfg.theme == layout::Theme::Default {
+            if let Some(p) = openrgb::Client::connect(&cfg.openrgb).and_then(|mut c| c.devices()).ok().and_then(|d| openrgb::palette(&openrgb::dominant_hues(&d))) {
+                labels.accent = p;
+                widgets = layout::widgets(&labels);
+            }
+        }
         let mut sens = Sensors::new(&cfg);
         let mut values = sens.sample(&widgets);
         std::thread::sleep(Duration::from_millis(1100));
@@ -823,6 +860,25 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--rgb") {
+        let addr = if cfg.openrgb.is_empty() { "127.0.0.1:6742".to_string() } else { cfg.openrgb.clone() };
+        let mut c = openrgb::Client::connect(&addr).expect("connect to OpenRGB");
+        for _ in 0..5 {
+            let t = Instant::now();
+            let devs = c.devices().expect("read devices");
+            let ms = t.elapsed().as_millis();
+            for d in &devs {
+                let lit = d.colors.iter().filter(|c| **c != (0, 0, 0)).count();
+                let first: Vec<String> = d.colors.iter().take(4).map(|c| format!("{:02x}{:02x}{:02x}", c.0, c.1, c.2)).collect();
+                println!("  {:<40} {:>5} LEDs ({lit} lit)  {}", d.name, d.colors.len(), first.join(" "));
+            }
+            let hues = openrgb::dominant_hues(&devs);
+            println!("read in {ms} ms; hues {hues:?} -> palette {:?}\n", openrgb::palette(&hues));
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--sensors") {
         let mut sens = Sensors::new(&cfg);
         for _ in 0..4 {
@@ -869,6 +925,8 @@ fn main() {
     trim_log();
     log(format!("turzx-dashboard {} starting", env!("CARGO_PKG_VERSION")));
     let mut sens = Sensors::new(&cfg);
+    // Only the default theme has accent colours to follow the lighting with.
+    let rgb = (!cfg.openrgb.is_empty() && cfg.theme == layout::Theme::Default).then(|| openrgb::start(cfg.openrgb.clone()));
     register_power_notifications();
     start_watchdog();
     let mut backoff = 2u64;
@@ -898,7 +956,7 @@ fn main() {
                 quiet = false;
                 failing_since = None;
                 just_resumed = false;
-                let r = run(&mut l, &mut sens, &mut fonts, &labels, &widgets, &cfg);
+                let r = run(&mut l, &mut sens, &mut fonts, &mut labels, &mut widgets, &cfg, rgb.as_ref());
                 unwatch();
                 r
             }),

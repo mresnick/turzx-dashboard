@@ -542,7 +542,8 @@ pub fn start_ping(target: &str, every: Duration) -> Option<Arc<AtomicU32>> {
             loop {
                 let n = IcmpSendEcho(h, ip, payload.as_ptr() as *const c_void, payload.len() as u16, null_mut(), reply.as_mut_ptr() as *mut c_void, reply.len() as u32, 1000);
                 let ms = if n > 0 {
-                    let r = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
+                    // the byte buffer has no particular alignment
+                    let r = std::ptr::read_unaligned(reply.as_ptr() as *const ICMP_ECHO_REPLY);
                     if r.Status == 0 { r.RoundTripTime } else { u32::MAX }
                 } else {
                     u32::MAX
