@@ -72,10 +72,11 @@ pub enum Id {
 
 pub enum Kind {
     Text { font: Font, size: u32, color: Rgb, align: HAlign },
-    /// `glow`: a soft halo under the line.
-    Graph { color: Rgb, glow: bool },
+    /// `glow`: a soft halo under the line. `effect`: drawn in the lighting effect's colours
+    /// while one is being followed (see e131.rs).
+    Graph { color: Rgb, glow: bool, effect: bool },
     /// `segment`: if > 0, the fill is cut into blocks this many pixels wide.
-    Bar { color: Rgb, segment: i32 },
+    Bar { color: Rgb, segment: i32, effect: bool },
 }
 
 pub struct Widget {
@@ -128,15 +129,15 @@ fn default_widgets(labels: &Labels) -> Vec<Widget> {
         v.push(text(ids[0], Rect::new(lx - 4, 86, 300, 130), Light, 128, VALUE, Left));
         v.push(text(ids[1], Rect::new(mx, 128, rx - mx, 56), Regular, 50, VALUE, Left));
         v.push(text(ids[2], Rect::new(mx, 226, rx - mx, 46), Regular, 40, VALUE, Left));
-        v.push(Widget { id: ids[3], rect: Rect::new(lx, 304, rx - lx + 1, 122), kind: Kind::Graph { color, glow: false } });
+        v.push(Widget { id: ids[3], rect: Rect::new(lx, 304, rx - lx + 1, 122), kind: Kind::Graph { color, glow: false, effect: true } });
     }
     let (lx, rx) = (CARDS[2].0 + 32, CARDS[2].1 - 32);
     v.push(text(Id::MemPct, Rect::new(lx - 3, 86, rx - lx, 112), Light, 104, VALUE, Left));
     v.push(text(Id::MemUsed, Rect::new(lx, 206, rx - lx, 30), Regular, 24, SUB, Left));
-    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 250, rx - lx + 1, 9), kind: Kind::Bar { color: mem_c, segment: 0 } });
+    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 250, rx - lx + 1, 9), kind: Kind::Bar { color: mem_c, segment: 0, effect: true } });
     v.push(text(Id::DiskPct, Rect::new(lx, 334, 130, 50), Light, 44, VALUE, Left));
     v.push(text(Id::DiskFree, Rect::new(rx - 140, 360, 140, 26), Regular, 22, SUB, Right));
-    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 404, rx - lx + 1, 9), kind: Kind::Bar { color: LABEL, segment: 0 } });
+    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 404, rx - lx + 1, 9), kind: Kind::Bar { color: LABEL, segment: 0, effect: false } });
     let (lx, rx) = (CARDS[3].0 + 28, CARDS[3].1 - 28);
     let cw = rx - lx;
     v.push(text(Id::Clock, Rect::new(lx, 52, cw, 92), Light, 88, VALUE, Center));
@@ -164,8 +165,10 @@ fn default_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
         } else {
             ("GPU", labels.gpu.as_str(), gpu_c, "VRAM")
         };
+        cv.effect(true);
         dot(cv, lx, 52, color);
         f.label(cv, Medium, 19, title, (lx + 20) as f32, 48.0, color, 2.0, Left);
+        cv.effect(false);
         f.label(cv, Regular, 16, model, rx as f32, 50.0, LABEL, 1.2, Right);
         f.label(cv, Medium, 17, "Utilization", lx as f32, 222.0, LABEL, 2.0, Left);
         f.label(cv, Medium, 17, "Temperature", mx as f32, 98.0, LABEL, 2.0, Left);
@@ -178,8 +181,10 @@ fn default_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
     }
 
     let (lx, rx) = (CARDS[2].0 + 32, CARDS[2].1 - 32);
+    cv.effect(true);
     dot(cv, lx, 52, mem_c);
     f.label(cv, Medium, 19, "Memory", (lx + 20) as f32, 48.0, mem_c, 2.0, Left);
+    cv.effect(false);
     cv.rect(Rect::new(lx, 250, rx - lx + 1, 9), TRACK);
     cv.hline(lx, rx, 286, CARD_EDGE);
     dot(cv, lx, 312, LABEL);
@@ -189,11 +194,29 @@ fn default_background(cv: &mut Canvas, f: &mut Fonts, labels: &Labels) {
 
     let (lx, rx) = (CARDS[3].0 + 28, CARDS[3].1 - 28);
     cv.hline(lx, rx, 202, CARD_EDGE);
+    cv.effect(true);
     dot(cv, lx, 230, net_c);
     f.label(cv, Medium, 16, "Download", (lx + 20) as f32, 226.0, net_c, 2.0, Left);
+    cv.effect(false);
     dot(cv, lx, 318, LABEL);
     f.label(cv, Medium, 16, "Upload", (lx + 20) as f32, 314.0, LABEL, 2.0, Left);
     f.label(cv, Medium, 16, "Ping", lx as f32, 412.0, LABEL, 2.0, Left);
+}
+
+/// The parts of the background drawn in the lighting effect's colours (the card headers), which
+/// are redrawn as the effect moves. The graphs and memory bar follow it on their own.
+pub fn effect_areas(labels: &Labels) -> Vec<Rect> {
+    if labels.theme != Theme::Default {
+        return Vec::new();
+    }
+    vec![
+        Rect::new(CARDS[0].0 + 31, 44, 92, 28),
+        Rect::new(CARDS[1].0 + 31, 44, 92, 28),
+        Rect::new(CARDS[2].0 + 31, 44, 150, 28),
+        Rect::new(CARDS[3].0 + 27, 222, 140, 24),
+        // the memory bar
+        Rect::new(CARDS[2].0 + 32, 250, CARDS[2].1 - CARDS[2].0 - 63, 9),
+    ]
 }
 
 /// Draw one widget's value on top of an already-drawn background.
@@ -204,7 +227,8 @@ pub fn draw_widget(cv: &mut Canvas, f: &mut Fonts, w: &Widget, v: &Value) {
                 f.value(cv, *font, *size, s, w.rect, *color, *align);
             }
         }
-        (Kind::Bar { color, segment }, Value::Bar(pct)) => {
+        (Kind::Bar { color, segment, effect }, Value::Bar(pct)) => {
+            cv.effect(*effect);
             let fill = ((pct.clamp(0.0, 100.0) / 100.0) * w.rect.w as f32).round() as i32;
             if *segment > 0 {
                 // LED-style blocks with 3 px gaps; a block lights once the fill reaches its middle
@@ -218,8 +242,13 @@ pub fn draw_widget(cv: &mut Canvas, f: &mut Fonts, w: &Widget, v: &Value) {
             } else if fill > 0 {
                 cv.rect(Rect::new(w.rect.x, w.rect.y, fill, w.rect.h), *color);
             }
+            cv.effect(false);
         }
-        (Kind::Graph { color, glow }, Value::Graph(vals)) => draw_graph(cv, w.rect, *color, *glow, vals, 0.0),
+        (Kind::Graph { color, glow, effect }, Value::Graph(vals)) => {
+            cv.effect(*effect);
+            draw_graph(cv, w.rect, *color, *glow, vals, 0.0);
+            cv.effect(false);
+        }
         _ => {}
     }
 }
@@ -267,8 +296,10 @@ fn line(cv: &mut Canvas, pts: &[(f32, f32)], color: Rgb, glow: bool, r: Rect) {
 pub fn render_graph(f: &mut Fonts, labels: &Labels, w: &Widget, vals: &[f32], phase: f32) -> Canvas {
     let mut cv = Canvas::new(w.rect);
     draw_background(&mut cv, f, labels);
-    if let Kind::Graph { color, glow } = w.kind {
+    if let Kind::Graph { color, glow, effect } = w.kind {
+        cv.effect(effect);
         draw_graph(&mut cv, w.rect, color, glow, vals, phase);
+        cv.effect(false);
     }
     cv
 }

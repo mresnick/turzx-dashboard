@@ -29,15 +29,34 @@ impl Rect {
     }
 }
 
+/// The lighting effect's colours over the screen, while the dashboard follows one. Set once per
+/// frame by the main loop; accents drawn after `Canvas::effect(true)` take their colour from it.
+static EFFECT: std::sync::Mutex<Option<std::sync::Arc<crate::e131::Field>>> = std::sync::Mutex::new(None);
+
+pub fn set_effect(field: Option<crate::e131::Field>) {
+    *EFFECT.lock().unwrap_or_else(|e| e.into_inner()) = field.map(std::sync::Arc::new);
+}
+
+pub fn effect_active() -> bool {
+    EFFECT.lock().map(|e| e.is_some()).unwrap_or(false)
+}
+
 /// A window onto the logical screen, backed by its own RGB buffer.
 pub struct Canvas {
     pub rect: Rect,
     pub px: Vec<Rgb>,
+    /// While set, drawing uses the effect's colour at each pixel instead of the colour given.
+    paint: Option<std::sync::Arc<crate::e131::Field>>,
 }
 
 impl Canvas {
     pub fn new(rect: Rect) -> Self {
-        Canvas { rect, px: vec![(0, 0, 0); (rect.w * rect.h) as usize] }
+        Canvas { rect, px: vec![(0, 0, 0); (rect.w * rect.h) as usize], paint: None }
+    }
+
+    /// Draw the following in the lighting effect's colours (if one is running), or stop.
+    pub fn effect(&mut self, on: bool) {
+        self.paint = if on { EFFECT.lock().ok().and_then(|e| e.clone()) } else { None };
     }
 
     #[inline]
@@ -55,6 +74,10 @@ impl Canvas {
             return;
         }
         let i = ((y - r.y) * r.w + (x - r.x)) as usize;
+        let c = match &self.paint {
+            Some(f) => f.at(x, y),
+            None => c,
+        };
         if a >= 1.0 {
             self.px[i] = c;
             return;

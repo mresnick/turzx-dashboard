@@ -55,6 +55,7 @@ Each setting is commented in the file:
 | `clock_24h`, `temperature`, `net_bits` | false, C, false | 24-hour clock, °C or °F, Mb/s instead of MB/s |
 | `cpu_color` … `network_color` | | Accent colours, as hex (default theme) |
 | `openrgb` | off | Match the accents to the PC's RGB lighting: the address of [OpenRGB](https://openrgb.org)'s SDK server, usually `127.0.0.1:6742` (turn the server on in OpenRGB). Lighting that is off, white or a rainbow of every colour falls back to the colours above |
+| `effect`, `effect_universe` | off, 4 | Take part in OpenRGB's lighting effects as one more RGB device, so they flow across the screen: the address to receive them on, such as `127.0.0.2`. In OpenRGB this is an E1.31 device of 256 LEDs (a 32 x 8 grid) placed in the Visual Map; `tools/openrgb-add-dashboard.ps1` (run as admin) sets that up. Default theme only |
 | `port` | auto | Serial port, if detection picks the wrong one |
 
 The log is at `bin\turzx-dashboard.log`.
@@ -70,10 +71,11 @@ The log is at `bin\turzx-dashboard.log`.
 | `src/gfx.rs` | Drawing, fonts, PNG output |
 | `src/lcd.rs` | Serial port, the screen's protocol, finding the port, USB restart |
 | `src/openrgb.rs` | OpenRGB SDK client: lighting colours to accent colours |
+| `src/e131.rs` | Receives a lighting effect over E1.31 and spreads it over the screen |
 
-Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock). `--rgb` prints what OpenRGB reports and the palette made from it; `cargo run --example fake_openrgb` serves test colours.
+Preview without the screen: `turzx-dashboard.exe --sim out.png` (dashboard) or `--sim-clock out.png` (idle clock). `--rgb` prints what OpenRGB reports and the palette made from it; `cargo run --example fake_openrgb` serves test colours. `--sim out.png --effect-demo` previews a made-up effect (`--frames 60` for an animation); `cargo run --example fake_e131` streams one to the live dashboard.
 Print sensor readings: `--sensors`.
-Screenshot of what is on the screen right now: create an empty `bin\screenshot.request`; within a second the dashboard saves `bin\screenshot.png`.
+Screenshot of what is on the screen right now: create an empty `bin\screenshot.request`; within a second the dashboard saves `bin\screenshot.png`. Put a number N in the file instead to save the next N frames as drawn, graph scrolling included, to `bin\capture\frame-0000.png`... (10 a second), for making a video.
 If the main loop ever stalls for 60 s, a watchdog logs where, saves a snapshot to `bin\hang-*.dmp` and restarts; `tools/readdump.py` lists what it was doing.
 
 ## Credits

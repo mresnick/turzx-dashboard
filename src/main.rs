@@ -15,6 +15,7 @@ mod layout;
 mod lcars;
 mod picard;
 mod lcd;
+mod e131;
 mod openrgb;
 mod sensors;
 
@@ -79,6 +80,9 @@ struct Config {
     accent: [gfx::Rgb; 4],
     /// OpenRGB SDK server to take accent colours from, or empty for none.
     openrgb: String,
+    /// Address to receive a lighting effect on as an E1.31 device, or empty for none.
+    effect: String,
+    effect_universe: u16,
 }
 
 fn yes(v: &str) -> bool {
@@ -143,6 +147,13 @@ network_color = #ffb86b
 # off, white or a rainbow of every colour, the colours above are used. Only the default theme
 # has accent colours.
 openrgb = off
+
+# Take part in OpenRGB's lighting effects as one more RGB device, so they flow across the
+# screen: off, or the address to receive them on, such as 127.0.0.2 (UDP port 5568). In
+# OpenRGB, add an E1.31 device with 256 LEDs (a 32 x 8 grid, row by row from the top left)
+# sent to that address from this first universe, and place it in the Visual Map.
+effect = off
+effect_universe = 4
 "#;
 
 impl Config {
@@ -187,6 +198,11 @@ impl Config {
                 v if v.is_empty() || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") => String::new(),
                 v => v.to_string(),
             },
+            effect: match get("effect", "off").trim() {
+                v if v.is_empty() || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no") => String::new(),
+                v => v.to_string(),
+            },
+            effect_universe: get("effect_universe", "4").parse().unwrap_or(4),
         }
     }
 }
@@ -587,10 +603,13 @@ const DISPLAYS_ON: &str = "displays on";
 /// Drive a connected screen until an I/O error occurs.
 ///
 /// Two modes: the dashboard, and (while the monitors are asleep) a dim full-screen clock.
-fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, rgb: Option<&openrgb::Shared>) -> std::io::Result<()> {
+fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, light: &mut Lighting) -> std::io::Result<()> {
     heartbeat();
     stage(1);
+    let rgb = light.palette.clone();
+    let rgb = rgb.as_ref();
     recolor(labels, widgets, cfg, rgb);
+    follow_effect(light);
     let mut last = sens.sample(widgets);
     // The clock text currently on screen in clock mode; None = showing the dashboard.
     let mut clock_shown: Option<String> = None;
@@ -609,6 +628,7 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
     // Readings are taken once a second; in between, only the graphs are redrawn (scrolling).
     let frame_ms = 1000 / cfg.graph_fps.max(1) as u64;
     let mut last_second = sensors::now().second;
+    let (mut timed_frames, mut frame_ms_total, mut frame_ms_max) = (0u32, 0f32, 0f32);
     loop {
         stage(0);
         heartbeat();
@@ -643,17 +663,25 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
         let new_second = now.second != last_second;
         last_second = now.second;
         let phase = now.millis as f32 / 1000.0;
-        // The lighting changed colour: redraw everything in the new accents.
-        if new_second && clock_shown.is_none() && recolor(labels, widgets, cfg, rgb) {
+        // The lighting changed colour: redraw everything in the new accents (unless an effect
+        // is being followed, which colours the accents itself).
+        if new_second && clock_shown.is_none() && recolor(labels, widgets, cfg, rgb) && !gfx::effect_active() {
             stage(2);
             lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
         }
+        // The effect moved on: the graphs pick that up as they scroll, the headers are redrawn.
+        let effect_moved = clock_shown.is_none() && follow_effect(light);
+        let tick_start = Instant::now();
         let tick = catch_unwind(AssertUnwindSafe(|| -> std::io::Result<()> {
             if !new_second {
                 // between readings: just scroll the graphs
                 if clock_shown.is_none() {
                     stage(2);
                     draw_graphs(lcd, fonts, labels, widgets, &last, phase)?;
+                    if effect_moved {
+                        draw_effect_areas(lcd, fonts, labels, widgets, &last)?;
+                    }
+                    capture_frame(fonts, labels, widgets, &last, phase);
                 }
                 return Ok(());
             }
@@ -682,9 +710,24 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
                 }
             }
             draw_graphs(lcd, fonts, labels, widgets, &last, phase)?;
+            if effect_moved {
+                draw_effect_areas(lcd, fonts, labels, widgets, &last)?;
+            }
             save_screenshot_if_requested(fonts, labels, widgets, &last);
+            capture_frame(fonts, labels, widgets, &last, phase);
             Ok(())
         }));
+        // Once per connection, how long a frame takes while following an effect: it redraws more,
+        // and a frame that outgrows its time slot makes the graphs stutter.
+        if effect_moved && timed_frames < 200 {
+            let ms = tick_start.elapsed().as_secs_f32() * 1000.0;
+            timed_frames += 1;
+            frame_ms_total += ms;
+            frame_ms_max = frame_ms_max.max(ms);
+            if timed_frames == 200 {
+                log(format!("lighting effect: a frame takes {:.0} ms on average, {:.0} ms at most (time slot {frame_ms} ms)", frame_ms_total / 200.0, frame_ms_max));
+            }
+        }
         match tick {
             Ok(Ok(())) => errors_in_a_row = 0,
             Ok(Err(e)) => return Err(e),
@@ -704,6 +747,52 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
     }
 }
 
+/// Where the accent colours come from, besides the config.
+struct Lighting {
+    /// A palette from the lighting's main colours (OpenRGB SDK).
+    palette: Option<openrgb::Shared>,
+    /// A live effect streamed to the dashboard as if it were an RGB device.
+    effect: Option<Arc<e131::Receiver>>,
+    /// The effect frame now on screen; None while not following one.
+    effect_seq: Option<u64>,
+}
+
+/// Take the newest effect frame for drawing. Returns whether what should be on screen changed
+/// (a new frame, or the effect started or stopped).
+fn follow_effect(light: &mut Lighting) -> bool {
+    let Some(rx) = &light.effect else { return false };
+    match rx.field() {
+        Some((seq, field)) => {
+            if light.effect_seq == Some(seq) {
+                return false;
+            }
+            if light.effect_seq.is_none() {
+                log("lighting effect: following it");
+            }
+            gfx::set_effect(Some(field));
+            light.effect_seq = Some(seq);
+            true
+        }
+        None => {
+            if light.effect_seq.is_none() {
+                return false;
+            }
+            log("lighting effect: stopped; using the accent colours");
+            gfx::set_effect(None);
+            light.effect_seq = None;
+            true
+        }
+    }
+}
+
+/// Redraw the parts of the background drawn in the effect's colours.
+fn draw_effect_areas(lcd: &mut lcd::Lcd, fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value]) -> std::io::Result<()> {
+    for r in layout::effect_areas(labels) {
+        lcd.update(&render_rect(fonts, labels, widgets, values, r))?;
+    }
+    Ok(())
+}
+
 /// Set the accents to the lighting's palette (or the configured colours when there is none).
 /// Returns whether they changed; the widgets are rebuilt to match.
 fn recolor(labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, rgb: Option<&openrgb::Shared>) -> bool {
@@ -716,11 +805,31 @@ fn recolor(labels: &mut Labels, widgets: &mut Vec<Widget>, cfg: &Config, rgb: Op
     true
 }
 
+/// Frames still to capture (see `save_screenshot_if_requested`), and the next frame's number.
+static CAPTURE_LEFT: AtomicU32 = AtomicU32::new(0);
+static CAPTURE_NEXT: AtomicU32 = AtomicU32::new(0);
+
 /// If `screenshot.request` exists next to the exe, save the current dashboard (exactly what is
-/// on the screen, upright) as `screenshot.png` and remove the request.
+/// on the screen, upright) as `screenshot.png` and remove the request. If the request holds a
+/// number N, instead save the next N frames as they are drawn, graph scrolling included, to
+/// `capture\frame-0000.png`... (graph_fps frames a second), for making a video.
 fn save_screenshot_if_requested(fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value]) {
     let req = exe_dir().join("screenshot.request");
+    let frames: u32 = std::fs::read_to_string(&req).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     if std::fs::remove_file(&req).is_err() {
+        return;
+    }
+    if frames > 0 {
+        let dir = exe_dir().join("capture");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(old) = std::fs::read_dir(&dir) {
+            for f in old.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("frame-")) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        CAPTURE_NEXT.store(0, Ordering::Relaxed);
+        CAPTURE_LEFT.store(frames.min(3000), Ordering::Relaxed);
+        log(format!("capturing {} frames to {}", frames.min(3000), dir.display()));
         return;
     }
     let cv = render_rect(fonts, labels, widgets, values, gfx::Rect::new(0, 0, layout::W, layout::H));
@@ -728,6 +837,29 @@ fn save_screenshot_if_requested(fonts: &mut Fonts, labels: &Labels, widgets: &[W
     match gfx::write_png(&out, &cv) {
         Ok(()) => log(format!("screenshot saved to {}", out.display())),
         Err(e) => log(format!("screenshot failed: {e}")),
+    }
+}
+
+/// While a capture is running, save the frame just drawn (graphs at their scroll phase).
+fn capture_frame(fonts: &mut Fonts, labels: &Labels, widgets: &[Widget], values: &[Value], phase: f32) {
+    if CAPTURE_LEFT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let mut cv = render_rect(fonts, labels, widgets, values, gfx::Rect::new(0, 0, layout::W, layout::H));
+    for (w, v) in widgets.iter().zip(values) {
+        if let (Kind::Graph { .. }, Value::Graph(vals)) = (&w.kind, v) {
+            let g = layout::render_graph(fonts, labels, w, vals, phase);
+            for y in 0..g.rect.h {
+                let src = (y * g.rect.w) as usize;
+                let dst = ((g.rect.y + y) * layout::W + g.rect.x) as usize;
+                cv.px[dst..dst + g.rect.w as usize].copy_from_slice(&g.px[src..src + g.rect.w as usize]);
+            }
+        }
+    }
+    let n = CAPTURE_NEXT.fetch_add(1, Ordering::Relaxed);
+    let _ = gfx::write_png(&exe_dir().join("capture").join(format!("frame-{n:04}.png")), &cv);
+    if CAPTURE_LEFT.fetch_sub(1, Ordering::Relaxed) == 1 {
+        log(format!("capture done: {} frames", n + 1));
     }
 }
 
@@ -776,6 +908,15 @@ fn main() {
 
     if let Some(i) = args.iter().position(|a| a == "--sim") {
         let out = args.get(i + 1).cloned().unwrap_or_else(|| "sim.png".into());
+        if args.iter().any(|a| a == "--effect-demo") {
+            // a made-up effect: a rainbow sweeping diagonally across the screen
+            let mut leds = [(0u8, 0u8, 0u8); e131::COLS * e131::ROWS];
+            for (i, l) in leds.iter_mut().enumerate() {
+                let (c, r) = (i % e131::COLS, i / e131::COLS);
+                *l = openrgb::hsl_to_rgb((c * 9 + r * 12) as f32, 1.0, 0.3);
+            }
+            gfx::set_effect(Some(e131::Field::new(&leds)));
+        }
         if !cfg.openrgb.is_empty() && cfg.theme == layout::Theme::Default {
             if let Some(p) = openrgb::Client::connect(&cfg.openrgb).and_then(|mut c| c.devices()).ok().and_then(|d| openrgb::palette(&openrgb::dominant_hues(&d))) {
                 labels.accent = p;
@@ -792,6 +933,24 @@ fn main() {
                 let k = if w.id == Id::CpuGraph { 0.21 } else { 0.13 };
                 *v = Value::Graph((0..GRAPH_POINTS).map(|i| 35.0 + 25.0 * ((i as f32) * k).sin() + 10.0 * ((i as f32) * k * 3.7).cos()).collect());
             }
+        }
+        // `--frames N` with --effect-demo: N frames (10 a second) of the demo effect moving,
+        // written as out-0000.png, out-0001.png, ...
+        let frames: usize = args.iter().position(|a| a == "--frames").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(0);
+        if frames > 0 {
+            let stem = out.trim_end_matches(".png");
+            for n in 0..frames {
+                let mut leds = [(0u8, 0u8, 0u8); e131::COLS * e131::ROWS];
+                for (i, l) in leds.iter_mut().enumerate() {
+                    let (c, r) = (i % e131::COLS, i / e131::COLS);
+                    *l = openrgb::hsl_to_rgb(c as f32 * 9.0 + r as f32 * 12.0 - n as f32 * 6.0, 1.0, 0.3);
+                }
+                gfx::set_effect(Some(e131::Field::new(&leds)));
+                let cv = render_rect(&mut fonts, &labels, &widgets, &values, gfx::Rect::new(0, 0, layout::W, layout::H));
+                gfx::write_png(std::path::Path::new(&format!("{stem}-{n:04}.png")), &cv).expect("write png");
+            }
+            println!("wrote {frames} frames {stem}-NNNN.png");
+            return;
         }
         let cv = render_rect(&mut fonts, &labels, &widgets, &values, gfx::Rect::new(0, 0, layout::W, layout::H));
         gfx::write_png(std::path::Path::new(&out), &cv).expect("write png");
@@ -927,6 +1086,21 @@ fn main() {
     let mut sens = Sensors::new(&cfg);
     // Only the default theme has accent colours to follow the lighting with.
     let rgb = (!cfg.openrgb.is_empty() && cfg.theme == layout::Theme::Default).then(|| openrgb::start(cfg.openrgb.clone()));
+    let effect = if cfg.effect.is_empty() || cfg.theme != layout::Theme::Default {
+        None
+    } else {
+        match e131::Receiver::start(&cfg.effect, cfg.effect_universe) {
+            Ok(r) => {
+                log(format!("lighting effect: listening on {} from universe {}", cfg.effect, cfg.effect_universe));
+                Some(r)
+            }
+            Err(e) => {
+                log(format!("lighting effect: cannot listen on {}: {e}", cfg.effect));
+                None
+            }
+        }
+    };
+    let mut light = Lighting { palette: rgb, effect, effect_seq: None };
     register_power_notifications();
     start_watchdog();
     let mut backoff = 2u64;
@@ -956,7 +1130,7 @@ fn main() {
                 quiet = false;
                 failing_since = None;
                 just_resumed = false;
-                let r = run(&mut l, &mut sens, &mut fonts, &mut labels, &mut widgets, &cfg, rgb.as_ref());
+                let r = run(&mut l, &mut sens, &mut fonts, &mut labels, &mut widgets, &cfg, &mut light);
                 unwatch();
                 r
             }),

@@ -64,16 +64,16 @@ pub fn widgets(_labels: &Labels) -> Vec<Widget> {
         v.push(text(ids[0], Rect::new(lx - 2, 58, 270, 116), NarrowLight, 124, ICE, Left));
         v.push(text(ids[1], Rect::new(mx, 86, x1 - PAD - mx, 50), Narrow, 48, HOT, Left));
         v.push(text(ids[2], Rect::new(mx, 176, x1 - PAD - mx, 44), Narrow, 42, ICE, Left));
-        v.push(Widget { id: ids[3], rect: Rect::new(lx, GRAPH_Y, x1 - x0 - 2 * PAD, GRAPH_H), kind: Kind::Graph { color: line, glow: true } });
+        v.push(Widget { id: ids[3], rect: Rect::new(lx, GRAPH_Y, x1 - x0 - 2 * PAD, GRAPH_H), kind: Kind::Graph { color: line, glow: true, effect: false } });
     }
     let (x0, x1) = PANELS[2];
     let (lx, w) = (x0 + PAD, x1 - x0 - 2 * PAD);
     v.push(text(Id::MemPct, Rect::new(lx - 2, 58, w, 106), NarrowLight, 106, ICE, Left));
     v.push(text(Id::MemUsed, Rect::new(lx, 176, w, 28), Narrow, 26, SKY, Left));
-    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 216, w, 16), kind: Kind::Bar { color: BLUE, segment: 9 } });
+    v.push(Widget { id: Id::MemBar, rect: Rect::new(lx, 216, w, 16), kind: Kind::Bar { color: BLUE, segment: 9, effect: false } });
     v.push(text(Id::DiskPct, Rect::new(lx, 300, 140, 52), NarrowLight, 52, ICE, Left));
     v.push(text(Id::DiskFree, Rect::new(x1 - PAD - 170, 310, 170, 32), Narrow, 30, SKY, Right));
-    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 372, w, 16), kind: Kind::Bar { color: AMBER, segment: 9 } });
+    v.push(Widget { id: Id::DiskBar, rect: Rect::new(lx, 372, w, 16), kind: Kind::Bar { color: AMBER, segment: 9, effect: false } });
     let (x0, x1) = PANELS[3];
     let (lx, w) = (x0 + PAD, x1 - x0 - 2 * PAD);
     v.push(text(Id::Clock, Rect::new(x0, 56, x1 - x0, 104), NarrowLight, 108, ICE, Center));

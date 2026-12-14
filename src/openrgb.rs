@@ -202,7 +202,7 @@ fn hsv((r, g, b): Rgb) -> (f32, f32, f32) {
     (h, if max == 0.0 { 0.0 } else { d / max }, max)
 }
 
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Rgb {
+pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Rgb {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let hp = h.rem_euclid(360.0) / 60.0;
     let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
