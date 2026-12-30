@@ -19,7 +19,10 @@ use crate::layout::{H, W};
 const PANEL_W: usize = 480; // panel is portrait-native: 480 wide, 1920 tall
 
 const HELLO: &[u8] = &[0x01, 0xef, 0x69, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xc5, 0xd3];
-const OPTIONS: &[u8] = &[0x7d, 0xef, 0x69, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x2d];
+/// Settings the screen stores and uses when it powers on, followed by five bytes: brightness (0-255),
+/// start mode (0 = its built-in logo, 1 = stored images, 2 = stored video), 0, flip, and sleep timer
+/// (minutes without traffic, 0 = never).
+const OPTIONS: &[u8] = &[0x7d, 0xef, 0x69, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00];
 const SET_BRIGHTNESS: &[u8] = &[0x7b, 0xef, 0x69, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
 const STOP_VIDEO: &[u8] = &[0x79, 0xef, 0x69, 0x00, 0x00, 0x00, 0x01];
 const STOP_MEDIA: &[u8] = &[0x96, 0xef, 0x69, 0x00, 0x00, 0x00, 0x01];
@@ -265,6 +268,11 @@ pub fn wake_screen() {
 // ---------------------------------------------------------------------------------------------
 // Protocol
 
+/// Backlight % to the 0-255 level the screen takes.
+fn level(pct: u8) -> u8 {
+    (pct.min(100) as u32 * 255 / 100) as u8
+}
+
 /// Pad a message to a multiple of 250 bytes, like the reference implementation.
 fn padded(mut v: Vec<u8>, byte: u8) -> Vec<u8> {
     let r = v.len() % 250;
@@ -331,15 +339,17 @@ pub struct Lcd {
 }
 
 impl Lcd {
-    pub fn connect(port: &str, flip: bool, brightness: u8) -> io::Result<Lcd> {
+    /// Connect and store `startup_brightness` (%) as the backlight level for the next power-on.
+    /// Doesn't turn the backlight up: send a frame first, so whatever the screen shows by itself
+    /// (the maker's logo, after a power-on) stays dark.
+    pub fn connect(port: &str, flip: bool, startup_brightness: u8) -> io::Result<Lcd> {
         let s = Serial::open(port)?;
         let mut lcd = Lcd { s, count: 0, silent: 0, resend: 0, last_reply: Vec::new(), replies_logged: 0, flip, port: port.to_string(), id: String::new() };
         lcd.id = lcd.hello()?;
-        lcd.cmd(&[OPTIONS, &[0x00, 0x00, 0x00, 0x00]].concat(), 0)?; // default start mode, no HW flip, no sleep
+        lcd.cmd(&[OPTIONS, &[level(startup_brightness), 0x00, 0x00, 0x00, 0x00]].concat(), 0)?; // default start mode, no HW flip, no sleep
         lcd.cmd(STOP_VIDEO, 0)?;
         lcd.cmd(STOP_MEDIA, 0)?;
         lcd.s.read(1024)?;
-        lcd.set_brightness(brightness)?;
         Ok(lcd)
     }
 
@@ -363,8 +373,7 @@ impl Lcd {
     }
 
     pub fn set_brightness(&mut self, pct: u8) -> io::Result<()> {
-        let level = (pct.min(100) as u32 * 255 / 100) as u8;
-        self.cmd(&[SET_BRIGHTNESS, &[level]].concat(), 0)
+        self.cmd(&[SET_BRIGHTNESS, &[level(pct)]].concat(), 0)
     }
 
     /// Map a logical pixel row/column origin to the panel: returns (panel_row, logical X) iteration.

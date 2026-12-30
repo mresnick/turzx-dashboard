@@ -66,6 +66,7 @@ struct Config {
     port: String,
     brightness: u8,
     idle_brightness: u8,
+    startup_brightness: u8,
     /// Show the clock while the monitors are asleep (else the dashboard stays up).
     idle_clock: bool,
     flip: bool,
@@ -112,6 +113,9 @@ brightness = 35
 monitors_off = clock
 # Brightness of that clock (0 = screen off instead)
 idle_brightness = 15
+# Brightness the screen itself powers on with, before the dashboard starts drawing. 0 keeps the
+# maker's logo dark. Stored in the screen, so it applies from the next power-on.
+startup_brightness = 18
 # Screen mounted upside down?
 flip = false
 
@@ -180,6 +184,7 @@ impl Config {
             port: get("port", "auto"),
             brightness: get("brightness", "35").parse().unwrap_or(35),
             idle_brightness: get("idle_brightness", "15").parse().unwrap_or(15),
+            startup_brightness: get("startup_brightness", "18").parse().unwrap_or(18),
             idle_clock: !get("monitors_off", "clock").eq_ignore_ascii_case("dashboard"),
             flip: yes(&get("flip", "false")),
             net: get("net", "auto"),
@@ -623,6 +628,8 @@ fn run(lcd: &mut lcd::Lcd, sens: &mut Sensors, fonts: &mut Fonts, labels: &mut L
     if displays_on() || !cfg.idle_clock {
         stage(2);
         lcd.full_frame(|r| render_rect(fonts, labels, widgets, &last, r))?;
+        stage(4);
+        lcd.set_brightness(cfg.brightness)?;
     } else {
         clock_shown = Some(show_clock(lcd, fonts, labels, cfg)?);
     }
@@ -1135,7 +1142,7 @@ fn main() {
         };
         let result = match &port {
             None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "screen not connected")),
-            Some(p) => lcd::Lcd::connect(p, cfg.flip, cfg.brightness).and_then(|mut l| {
+            Some(p) => lcd::Lcd::connect(p, cfg.flip, cfg.startup_brightness).and_then(|mut l| {
                 backoff = 2;
                 quiet = false;
                 failing_since = None;
