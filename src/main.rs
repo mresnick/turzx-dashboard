@@ -67,6 +67,8 @@ struct Config {
     brightness: u8,
     idle_brightness: u8,
     startup_brightness: u8,
+    /// Power on showing the images on the screen's memory card instead of its logo.
+    startup_images: bool,
     /// Show the clock while the monitors are asleep (else the dashboard stays up).
     idle_clock: bool,
     flip: bool,
@@ -113,8 +115,11 @@ brightness = 35
 monitors_off = clock
 # Brightness of that clock (0 = screen off instead)
 idle_brightness = 15
-# Brightness the screen itself powers on with, before the dashboard starts drawing. 0 keeps the
-# maker's logo dark. Stored in the screen, so it applies from the next power-on.
+# What the screen itself shows when it powers on, until the dashboard starts drawing: logo (the
+# maker's), or images (those in the img folder of its memory card, in turn: put one black
+# 480 x 1920 picture there for a blank start). Stored in the screen.
+startup_mode = logo
+# Backlight brightness to store for power-on (some screens ignore it)
 startup_brightness = 18
 # Screen mounted upside down?
 flip = false
@@ -185,6 +190,7 @@ impl Config {
             brightness: get("brightness", "35").parse().unwrap_or(35),
             idle_brightness: get("idle_brightness", "15").parse().unwrap_or(15),
             startup_brightness: get("startup_brightness", "18").parse().unwrap_or(18),
+            startup_images: get("startup_mode", "logo").eq_ignore_ascii_case("images"),
             idle_clock: !get("monitors_off", "clock").eq_ignore_ascii_case("dashboard"),
             flip: yes(&get("flip", "false")),
             net: get("net", "auto"),
@@ -1142,7 +1148,7 @@ fn main() {
         };
         let result = match &port {
             None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "screen not connected")),
-            Some(p) => lcd::Lcd::connect(p, cfg.flip, cfg.startup_brightness).and_then(|mut l| {
+            Some(p) => lcd::Lcd::connect(p, cfg.flip, cfg.startup_brightness, cfg.startup_images).and_then(|mut l| {
                 backoff = 2;
                 quiet = false;
                 failing_since = None;

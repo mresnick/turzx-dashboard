@@ -339,14 +339,15 @@ pub struct Lcd {
 }
 
 impl Lcd {
-    /// Connect and store `startup_brightness` (%) as the backlight level for the next power-on.
+    /// Connect and store what the screen does at its next power-on: the backlight level (%), and
+    /// whether it shows the images on its memory card instead of its built-in logo.
     /// Doesn't turn the backlight up: send a frame first, so whatever the screen shows by itself
     /// (the maker's logo, after a power-on) stays dark.
-    pub fn connect(port: &str, flip: bool, startup_brightness: u8) -> io::Result<Lcd> {
+    pub fn connect(port: &str, flip: bool, startup_brightness: u8, startup_images: bool) -> io::Result<Lcd> {
         let s = Serial::open(port)?;
         let mut lcd = Lcd { s, count: 0, silent: 0, resend: 0, last_reply: Vec::new(), replies_logged: 0, flip, port: port.to_string(), id: String::new() };
         lcd.id = lcd.hello()?;
-        lcd.cmd(&[OPTIONS, &[level(startup_brightness), 0x00, 0x00, 0x00, 0x00]].concat(), 0)?; // default start mode, no HW flip, no sleep
+        lcd.cmd(&[OPTIONS, &[level(startup_brightness), startup_images as u8, 0x00, 0x00, 0x00]].concat(), 0)?; // no HW flip, no sleep
         lcd.cmd(STOP_VIDEO, 0)?;
         lcd.cmd(STOP_MEDIA, 0)?;
         lcd.s.read(1024)?;

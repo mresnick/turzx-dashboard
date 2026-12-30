@@ -49,7 +49,8 @@ Each setting is commented in the file:
 | `theme` | default | `default` (cards), `lcars` (classic Star Trek frame) or `picard` (Star Trek: Picard) |
 | `graph_fps` | 10 | Graph frames per second; 1 = jump once a second (lightest) |
 | `brightness`, `idle_brightness` | 35, 15 | Backlight %, for the dashboard and for the clock shown while monitors sleep (0 = off) |
-| `startup_brightness` | 18 | Backlight % the screen powers on with, until the dashboard draws its first frame. The screen stores it, so a change shows from the next power-on. 0 hides the maker's logo, but the screen then stays dark whenever the dashboard isn't running |
+| `startup_mode` | logo | What the screen shows when it powers on, until the dashboard draws: the maker's `logo`, or the `images` in the `img` folder of its memory card, in turn (one black 480 x 1920 picture there makes a blank start). Stored in the screen, for its next power-on |
+| `startup_brightness` | 18 | Backlight % stored in the screen for power-on. An 8.8" with ROM 1.90 still showed its logo with this at 0 |
 | `monitors_off` | clock | While the monitors sleep: `clock` (the dim clock) or `dashboard` (keep showing it). The screen always turns off while the PC itself sleeps |
 | `flip` | false | Screen mounted upside down |
 | `net`, `ping`, `disk` | auto, 8.8.8.8, C:\ | Network adapter (auto = the one in use), host to ping, drive to show |
