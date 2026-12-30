@@ -117,7 +117,7 @@ monitors_off = clock
 idle_brightness = 15
 # What the screen itself shows when it powers on, until the dashboard starts drawing: logo (the
 # maker's), or images (those in the img folder of its memory card, in turn: put one black
-# 480 x 1920 picture there for a blank start). Stored in the screen.
+# 480 x 1920 picture there for a dark start; the logo still flashes first). Stored in the screen.
 startup_mode = logo
 # Backlight brightness to store for power-on (some screens ignore it)
 startup_brightness = 18
